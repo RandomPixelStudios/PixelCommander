@@ -30,16 +30,17 @@ jobs:
       - name: Install the winget client
         shell: pwsh
         run: |
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery -Scope AllUsers
-          Import-Module Microsoft.WinGet.Client
-          Repair-WinGetPackageManager -AllUsers -Latest -Force
           $wg = Get-Command winget -ErrorAction SilentlyContinue
-          if (-not $wg) {
-            # the client is installed as an app package; make winget.exe reachable for the next steps
-            $dir = (Get-ChildItem "$env:ProgramFiles\WindowsApps" -Directory -Filter "Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe" | Sort-Object Name | Select-Object -Last 1).FullName
-            "$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-            $env:PATH += ";$dir"
+          if ($wg) { "winget already available: $($wg.Source)" } else {
+            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery -Scope AllUsers
+            Import-Module Microsoft.WinGet.Client
+            try { Repair-WinGetPackageManager -AllUsers -Latest -Force } catch { "repair: $_" }
+            $exe = Get-ChildItem "$env:ProgramFiles\WindowsApps" -Recurse -Filter winget.exe -ErrorAction SilentlyContinue |
+                   Where-Object FullName -like "*DesktopAppInstaller*x64*" | Sort-Object FullName | Select-Object -Last 1
+            if (-not $exe) { throw "winget.exe not found" }
+            $exe.DirectoryName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH += ";$($exe.DirectoryName)"
           }
           winget --version
 
