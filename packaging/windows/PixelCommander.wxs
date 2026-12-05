@@ -1,7 +1,7 @@
 <!-- WiX v5: builds PixelCommander-<version>-windows.msi
      wix build -arch x64 -d Version=1.10.0 -d AppDir=C:\full\path\to\build\PixelCommander PixelCommander.wxs -o out.msi -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="PixelCommander" Manufacturer="RandomPixelStudios" Version="$(Version)"
+  <Package Name="PixelCommander" Manufacturer="Random Pixel Studios" Version="$(Version)"
            UpgradeCode="4590D186-4897-473B-B9E4-5F4581F34B07" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of PixelCommander is already installed." />
     <MediaTemplate EmbedCab="yes" />

@@ -62,10 +62,14 @@ jobs:
       - name: Icon
         run: python packaging/windows/make_ico.py pixelcommander/pixelcommander.png packaging/windows/pixelcommander.ico
 
+      - name: Version resource (file properties of PixelCommander.exe)
+        run: python packaging/windows/make_version_info.py ${{ steps.v.outputs.version }} packaging/windows/version_info.txt
+
       - name: PyInstaller
         run: >
           pyinstaller --noconfirm --windowed --name PixelCommander
           --icon packaging/windows/pixelcommander.ico
+          --version-file packaging/windows/version_info.txt
           --add-data "pixelcommander/pixelcommander.png;pixelcommander"
           --distpath build --workpath build/work
           --paths . --collect-submodules pixelcommander --hidden-import paramiko
@@ -74,6 +78,9 @@ jobs:
       - name: Test the built .exe
         shell: pwsh
         run: |
+          $vi = (Get-Item build/PixelCommander/PixelCommander.exe).VersionInfo
+          $vi | Format-List ProductName, ProductVersion, FileVersion, CompanyName, LegalCopyright
+          if ($vi.ProductName -ne "PixelCommander" -or $vi.ProductVersion -ne "${{ steps.v.outputs.version }}") { throw "version resource missing" }
           $p = Start-Process build/PixelCommander/PixelCommander.exe -ArgumentList "--self-test" -PassThru `
                -RedirectStandardOutput out.txt -RedirectStandardError err.txt
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "exe did not finish" }

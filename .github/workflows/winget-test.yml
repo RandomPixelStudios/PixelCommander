@@ -1,0 +1,69 @@
+# Validates the winget manifests in packaging/winget and test-installs them (user and machine scope).
+name: winget manifest test
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Manifest version folder to test (e.g. 1.10.0)"
+        required: true
+  push:
+    branches: [main]
+    paths: ["packaging/winget/**"]
+
+jobs:
+  winget:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find manifest folder
+        id: m
+        shell: bash
+        run: |
+          base=packaging/winget/manifests/r/RandomPixelStudios/PixelCommander
+          v="${{ inputs.version }}"
+          [ -n "$v" ] || v=$(ls "$base" | sort -V | tail -1)
+          echo "dir=$base/$v" >> "$GITHUB_OUTPUT"
+          echo "testing $base/$v"
+
+      - name: Install the winget client
+        shell: pwsh
+        run: |
+          Install-PackageProvider -Name NuGet -Force | Out-Null
+          Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+          Repair-WinGetPackageManager -AllUsers -Latest -Force
+          winget --version
+
+      - name: winget validate
+        shell: pwsh
+        run: |
+          winget validate --manifest "${{ steps.m.outputs.dir }}"
+          if ($LASTEXITCODE -ne 0) { throw "winget validate failed ($LASTEXITCODE)" }
+
+      - name: Install, run and uninstall (user + machine scope)
+        shell: pwsh
+        run: |
+          winget settings --enable LocalManifestFiles
+          function SelfTest($exe) {
+            if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+            $p = Start-Process $exe -ArgumentList "--self-test" -PassThru -RedirectStandardOutput o.txt -RedirectStandardError e.txt
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$exe did not finish" }
+            Get-Content o.txt, e.txt
+            if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
+          }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $m = "${{ steps.m.outputs.dir }}"
+          foreach ($scope in "user", "machine") {
+            "== scope $scope"
+            winget install --manifest $m --scope $scope --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+            if ($LASTEXITCODE -ne 0) { throw "winget install ($scope) failed ($LASTEXITCODE)" }
+            $exe = if ($scope -eq "user") { "$env:LOCALAPPDATA\Programs\PixelCommander\PixelCommander.exe" } else { "$env:ProgramFiles\PixelCommander\PixelCommander.exe" }
+            SelfTest $exe
+            winget list --id RandomPixelStudios.PixelCommander --disable-interactivity
+            winget uninstall --product-code "{E2230062-A061-4D1C-8C0B-EBC37A641BB2}_is1" --silent --disable-interactivity --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { throw "winget uninstall ($scope) failed ($LASTEXITCODE)" }
+            for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep 1 }  # Inno uninstaller finishes asynchronously
+            if (Test-Path $exe) { throw "still installed after uninstall: $exe" }
+          }
+          "winget install test ok"

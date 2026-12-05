@@ -9,3 +9,4 @@ dist/
 /flatpak/repo/
 /flatpak/.flatpak-builder/
 .flatpak-builder/
+packaging/windows/version_info.txt
