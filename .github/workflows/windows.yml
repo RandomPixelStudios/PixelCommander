@@ -68,7 +68,17 @@ jobs:
           --icon packaging/windows/pixelcommander.ico
           --add-data "pixelcommander/pixelcommander.png;pixelcommander"
           --distpath build --workpath build/work
+          --paths . --collect-submodules pixelcommander --hidden-import paramiko
           packaging/windows/launcher.py
+
+      - name: Test the built .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process build/PixelCommander/PixelCommander.exe -ArgumentList "--self-test" -PassThru `
+               -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "exe did not finish" }
+          Get-Content out.txt, err.txt
+          if ($p.ExitCode -ne 0) { throw "self-test failed with code $($p.ExitCode)" }
 
       - name: Portable zip
         shell: pwsh
@@ -92,14 +102,24 @@ jobs:
         run: >
           wix build -arch x64
           -d Version=${{ steps.v.outputs.version }}
-          -bindpath app=..\..\build\PixelCommander
           PixelCommander.wxs
           -o ..\..\dist\PixelCommander-${{ steps.v.outputs.version }}-windows.msi
+
+      - name: Check package sizes
+        shell: pwsh
+        run: |
+          Get-ChildItem dist | ForEach-Object {
+            "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB)
+            if ($_.Length -lt 10MB) { throw "$($_.Name) is too small - the app files are probably missing" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/*
+          path: |
+            dist/*.exe
+            dist/*.msi
+            dist/*.zip
 
       - name: Upload to release
         if: env.TAG != ''
