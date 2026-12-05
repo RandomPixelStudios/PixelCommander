@@ -1,0 +1,110 @@
+# Builds the Windows downloads (setup .exe, .msi, portable .zip) and attaches them to the release.
+name: Windows build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the files to (e.g. v1.10.0); empty = test build, files only as artifact"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller PyQt6 paramiko pillow
+          dotnet tool install --global wix --version 5.0.2
+          choco install innosetup --no-progress -y
+
+      - name: Version
+        id: v
+        shell: bash
+        run: echo "version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' pixelcommander/__init__.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test (start the app for a few seconds)
+        shell: python
+        run: |
+          import sys
+          from pixelcommander.qt import QtWidgets, QtCore
+          from pixelcommander import mainwindow
+          app = QtWidgets.QApplication(sys.argv)
+          w = mainwindow.PixelCommander()
+          w.show()
+          p = w.left.current()
+          p.set_location("C:\\Windows")
+          p.go_up()
+          assert p.inner.upper().rstrip("\\") in ("C:", "C:\\"), p.inner
+          print("drives:", [d[2] for d in w.left.drivebar.drives])
+          QtCore.QTimer.singleShot(3000, app.quit)
+          app.exec()
+          print("smoke test ok")
+
+      - name: Icon
+        run: python packaging/windows/make_ico.py pixelcommander/pixelcommander.png packaging/windows/pixelcommander.ico
+
+      - name: PyInstaller
+        run: >
+          pyinstaller --noconfirm --windowed --name PixelCommander
+          --icon packaging/windows/pixelcommander.ico
+          --add-data "pixelcommander/pixelcommander.png;pixelcommander"
+          --distpath build --workpath build/work
+          packaging/windows/launcher.py
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item -Recurse build/PixelCommander build/portable/PixelCommander
+          New-Item build/portable/PixelCommander/portable -ItemType File | Out-Null
+          Compress-Archive -Path build/portable/PixelCommander -DestinationPath "dist/PixelCommander-${{ steps.v.outputs.version }}-windows-portable.zip"
+
+      - name: Setup .exe (Inno Setup)
+        working-directory: packaging/windows
+        run: >
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe"
+          /DAppVersion=${{ steps.v.outputs.version }}
+          /DSrcDir=..\..\build\PixelCommander
+          /DOutDir=..\..\dist
+          installer.iss
+
+      - name: MSI (WiX)
+        working-directory: packaging/windows
+        run: >
+          wix build -arch x64
+          -d Version=${{ steps.v.outputs.version }}
+          -bindpath app=..\..\build\PixelCommander
+          PixelCommander.wxs
+          -o ..\..\dist\PixelCommander-${{ steps.v.outputs.version }}-windows.msi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+      - name: Upload to release
+        if: env.TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release upload "$TAG" dist/*.exe dist/*.msi dist/*.zip --clobber

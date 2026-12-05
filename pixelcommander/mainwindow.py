@@ -10,7 +10,7 @@ from .config import config
 from .qt import QtCore, QtGui, QtWidgets, Qt, QAction, qexec, CTRL, SHIFT, event_pos
 from .panel import TabbedPanel, MODE_FULL, MODE_BRIEF, MODE_THUMBS, MODE_TREE
 from .model import COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR
-from .utils import (IN_FLATPAK, find_dir_nocase, Mask, human_size, open_default, open_terminal, run_command_template,
+from .utils import (gvfs_dir, strip_sep, find_dir_nocase, Mask, human_size, open_default, open_terminal, run_command_template,
                     is_executable_file,
                     icons, theme_icon, split_ext, text_icon)
 from .viewer import Lister, ListerWidget
@@ -123,8 +123,7 @@ COMMANDS = {
     "cm_ConfigHotlist": ("Configure hotlist…", "", "", "config"),
     "cm_SaveSettings": ("Save settings", "", "document-save", "config"),
     # Hilfe
-    "cm_Keyboard": ("Keyboard layout", "F1", "help-contents", "help"),
-    "cm_CheckUpdates": ("Check for updates", "", "system-software-update", "help"),
+    "cm_Keyboard": ("Keyboard shortcuts", "F1", "help-contents", "help"),
     "cm_About": ("About PixelCommander", "", "help-about", "help"),
     "cm_SwitchPanel": ("Switch panel (Tab)", "", "", None),
     "cm_FocusCmdLine": ("Focus command line", "", "", None),
@@ -405,23 +404,11 @@ class PixelCommander(QtWidgets.QMainWindow):
         vm.addSeparator()
         toggles = [("show_buttonbar", "Button bar"), ("show_drivebar", "Drive bars"),
                    ("show_cmdline", "Command line"), ("show_fkeys", "Function key bar")]
-        if not IN_FLATPAK:  # Flatpak updates come from Flatpak/Flathub, not from the app
-            toggles.append(("check_updates", "Check for updates on startup"))
         for key, label in toggles:
             a = vm.addAction(label)
             a.setCheckable(True)
             a.setChecked(bool(config.get(key)))
             a.toggled.connect(lambda c, k=key: (config.__setitem__(k, c), self.apply_settings()))
-        self.update_button = None
-        if IN_FLATPAK:
-            if "cm_CheckUpdates" in self.actions:
-                self.actions["cm_CheckUpdates"].setVisible(False)
-        else:
-            from .updater import UpdateButton
-            self.update_button = UpdateButton(self)
-            mb.setCornerWidget(self.update_button, Qt.Corner.TopRightCorner)
-            if config.get("check_updates", True):
-                QtCore.QTimer.singleShot(3000, self.update_button.check)
         self.hotlist_menu = None
 
     def _build_buttonbar(self):
@@ -821,11 +808,11 @@ class PixelCommander(QtWidgets.QMainWindow):
                 return
         dest_dir = dst_panel.local_dir() or (src.local_dir() or os.path.expanduser("~"))
         if same_panel or (len(entries) == 1 and move and dst_panel is src):
-            default = os.path.join(dest_dir, entries[0].name) if len(entries) == 1 else dest_dir + "/"
+            default = os.path.join(dest_dir, entries[0].name) if len(entries) == 1 else os.path.join(dest_dir, "")
         else:
-            default = dest_dir.rstrip("/") + "/" + ("*.*" if len(entries) > 1 or entries[0].is_dir else entries[0].name)
+            default = os.path.join(dest_dir, "*.*" if len(entries) > 1 or entries[0].is_dir else entries[0].name)
             if len(entries) > 1 or entries[0].is_dir:
-                default = dest_dir.rstrip("/") + "/"
+                default = os.path.join(dest_dir, "")
         from .dialogs import CopyDialog
         dlg = CopyDialog("Move/rename" if move else "Copy", self._what(entries), default, self, move)
         if not qexec(dlg):
@@ -834,13 +821,13 @@ class PixelCommander(QtWidgets.QMainWindow):
         if not target:
             return
         target = os.path.expanduser(target)
-        if not target.startswith("/"):
+        if not os.path.isabs(target):
             target = os.path.join(src.local_dir() or dest_dir, target)
         new_name = None
         base = os.path.basename(target)
-        if target.endswith("/") or base in ("*.*", "*") or os.path.isdir(target):
-            dest = target.rstrip("/") if base not in ("*.*", "*") else os.path.dirname(target)
-            dest = dest or "/"
+        if target.endswith(("/", os.sep)) or base in ("*.*", "*") or os.path.isdir(target):
+            dest = strip_sep(target) if base not in ("*.*", "*") else os.path.dirname(target)
+            dest = dest or os.sep
         elif len(entries) == 1:
             dest, new_name = os.path.split(target)
         else:
@@ -1068,7 +1055,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             cut = bytes(md.data("application/x-kde-cutselection")).strip() == b"1"
         paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
         if not paths and md.hasText():
-            paths = [x for x in md.text().splitlines() if x.startswith("/") and os.path.exists(x)]
+            paths = [x for x in md.text().splitlines() if os.path.isabs(x) and os.path.exists(x)]
         if not paths:
             return
         same = [x for x in paths if os.path.dirname(x.rstrip("/")) == dest.rstrip("/")]
@@ -1206,7 +1193,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         if not entries:
             return
         dest_dir = self.other_panel().local_dir() or p.local_dir()
-        name = entries[0].name if len(entries) == 1 else os.path.basename(p.local_dir().rstrip("/")) or "archiv"
+        name = entries[0].name if len(entries) == 1 else os.path.basename(p.local_dir().rstrip("/")) or "archive"
         if len(entries) == 1 and not entries[0].is_dir:
             name = split_ext(name)[0]
         from .dialogs import PackDialog
@@ -1871,8 +1858,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                                  host.text().strip(), (":" + port.text().strip()) if port.text().strip() else "",
                                  ("/" + path.text().strip().lstrip("/")) if path.text().strip() else "/")
         config.push_history("net_history", url, 20)
-        before = set(os.listdir("/run/user/%d/gvfs" % os.getuid())) if os.path.isdir(
-            "/run/user/%d/gvfs" % os.getuid()) else set()
+        before = set(os.listdir(gvfs_dir())) if os.path.isdir(gvfs_dir()) else set()
         QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             answers = "%s\n%s\n%s\n" % (user.text(), "", pw.text())
@@ -1882,7 +1868,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             r = None
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        gvfs = "/run/user/%d/gvfs" % os.getuid()
+        gvfs = gvfs_dir()
         if r is not None and r.returncode != 0 and "already mounted" not in (r.stderr or "").lower() \
                 and "already mounted" not in (r.stderr or ""):
             QtWidgets.QMessageBox.warning(self, "Network", "Connection failed:\n%s" % (r.stderr or r.stdout))
@@ -1904,7 +1890,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(self, "Network", "Connected, but no FUSE path found (is gvfs-fuse installed?).")
 
     def cmd_DisconnectNetwork(self):
-        gvfs = "/run/user/%d/gvfs" % os.getuid()
+        gvfs = gvfs_dir()
         try:
             mounts = sorted(os.listdir(gvfs))
         except OSError:
@@ -2111,7 +2097,7 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def cmd_Keyboard(self):
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Keyboard layout")
+        dlg.setWindowTitle("Keyboard shortcuts")
         lay = QtWidgets.QVBoxLayout(dlg)
         t = QtWidgets.QTableWidget(0, 2)
         t.setHorizontalHeaderLabels(["Key", "Function"])
@@ -2143,10 +2129,6 @@ class PixelCommander(QtWidgets.QMainWindow):
         lay.addWidget(bb)
         dlg.resize(620, 640)
         qexec(dlg)
-
-    def cmd_CheckUpdates(self):
-        if self.update_button is not None:
-            self.update_button.check(manual=True)
 
     def cmd_About(self):
         from .qt import QT6

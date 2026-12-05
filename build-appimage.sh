@@ -32,7 +32,6 @@ cp packaging/pixelcommander.desktop "$APP/pixelcommander.desktop"
 cat > "$APP/AppRun" <<'RUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-export PIXELCOMMANDER_APPIMAGE=1
 exec "$HERE/usr/python/bin/python3" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from pixelcommander.app import main; main()' \
     "$HERE/usr/share/pixelcommander" "$@"
 RUN

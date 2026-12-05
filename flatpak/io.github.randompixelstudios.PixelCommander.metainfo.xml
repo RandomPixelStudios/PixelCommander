@@ -41,6 +41,11 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="1.10.0" date="2026-12-05">
+      <description>
+        <p>English user interface, Windows version, update checker removed.</p>
+      </description>
+    </release>
     <release version="1.9.0" date="2026-12-05">
       <description>
         <p>Flatpak version. Fixes: drive bar no longer lists internal sandbox mounts; files with an archive extension that cannot be read open with the default application.</p>

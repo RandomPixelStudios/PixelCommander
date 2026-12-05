@@ -2,8 +2,18 @@
 import json
 import os
 import shutil
+import sys
 
-CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "pixelcommander")
+IS_WINDOWS = os.name == "nt"
+# Windows portable build: settings live next to the .exe when a "portable" marker file is there
+_EXE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else ""
+PORTABLE = bool(_EXE_DIR) and os.path.exists(os.path.join(_EXE_DIR, "portable"))
+if PORTABLE:
+    CONFIG_DIR = os.path.join(_EXE_DIR, "settings")
+elif IS_WINDOWS:
+    CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "pixelcommander")
+else:
+    CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "pixelcommander")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 _OLD_CONFIG_DIR = os.path.join(os.path.dirname(CONFIG_DIR), "speedcommander")
 if not os.path.exists(CONFIG_DIR) and os.path.isdir(_OLD_CONFIG_DIR):
@@ -105,7 +115,6 @@ DEFAULTS = {
     "date_format": "yyyy-MM-dd HH:mm",
     "size_format": "bytes",  # bytes | dynamic
     "show_buttonbar": True,
-    "check_updates": True,
     "show_drivebar": True,
     "show_cmdline": True,
     "show_fkeys": True,
@@ -181,6 +190,11 @@ class Config(dict):
             # 1.4: like Total Commander, Alt+letters shows the search box below the panel
             self["qs_show_dialog"] = True
             self["qs_tc_dialog"] = True
+        if IS_WINDOWS:
+            if not self.get("editor"):
+                self["editor"] = "notepad"
+            if not self.get("terminal"):
+                self["terminal"] = "cmd"
         if not self.get("editor"):
             self["editor"] = _first_installed(
                 ["gnome-text-editor", "gedit", "kate", "kwrite", "mousepad", "xed", "pluma", "featherpad",

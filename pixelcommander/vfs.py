@@ -78,7 +78,8 @@ class LocalFS:
 
     @staticmethod
     def parent(path):
-        p = os.path.dirname(path.rstrip("/")) or "/"
+        from .utils import strip_sep
+        p = os.path.dirname(strip_sep(path)) or os.sep
         return p
 
     @staticmethod
@@ -488,7 +489,7 @@ def resolve(location):
     if ftpfs.is_ftp_url(location):
         return ftpfs.resolve(location)
     location = os.path.expanduser(location)
-    if not location.startswith("/"):
+    if not os.path.isabs(location):
         location = os.path.abspath(location)
     location = os.path.normpath(location)
     if os.path.isdir(location):
@@ -496,7 +497,7 @@ def resolve(location):
     # find archive component
     probe = location
     rest = []
-    while probe and probe != "/":
+    while probe and os.path.dirname(probe) != probe:
         if os.path.isfile(probe):
             fs = get_archive_fs(probe)
             inner = "/".join(reversed(rest))

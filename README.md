@@ -1,8 +1,6 @@
 # PixelCommander
 
-# PixelCommander
-
-PixelCommander is a dual-pane file manager for Linux,
+PixelCommander is a dual-pane file manager for Linux and Windows,
 written in Python.
 
 ## Features
@@ -12,11 +10,24 @@ written in Python.
 - File copying, moving and deletion
 - Keyboard shortcuts
 - Custom icons and interface
-- Linux support
+- Linux and Windows support
 
 ## Platform
 
-Currently developed for Linux.
+Developed for Linux; Windows builds are available too. Linux-only features
+(GVFS network mounts, Unix owners/groups) are not available on Windows.
+
+## Download
+
+All packages are on the [releases page](https://github.com/RandomPixelStudios/PixelCommander/releases):
+
+| System | File |
+|---|---|
+| Windows (installer) | `PixelCommander-<version>-windows-setup.exe` or `…-windows.msi` |
+| Windows (portable, no install) | `PixelCommander-<version>-windows-portable.zip` – settings are stored next to the .exe |
+| Debian / Ubuntu | `pixelcommander_<version>_all.deb` |
+| Arch Linux | `pixelcommander-<version>-1-any.pkg.tar.zst` |
+| Any Linux | `PixelCommander-<version>-x86_64.AppImage` |
 
 ## Status
 

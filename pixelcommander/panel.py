@@ -1,11 +1,12 @@
 """File panel widgets: views, single panel, tabbed panel with drive bar."""
 import os
+import re
 
 from .config import config
 from .model import FileListModel, COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR
 from .qt import (QtCore, QtGui, QtWidgets, Qt, Signal, qexec, CTRL, SHIFT, ALT, KEYPAD, global_pos, event_pos,
                  QActionGroup)
-from .utils import Mask, disk_free, format_size, human_size, icons, list_drives, theme_icon
+from .utils import Mask, disk_free, format_size, human_size, icons, is_root, list_drives, strip_sep, theme_icon
 from . import vfs
 
 MODE_FULL, MODE_BRIEF, MODE_THUMBS, MODE_TREE = "full", "brief", "thumbs", "tree"
@@ -666,9 +667,10 @@ class FilePanel(QtWidgets.QWidget):
         self._watch()
         if select is None and old_loc and add_history:
             # coming up from child directory -> select it
-            if old_loc.startswith(self.location().rstrip("/") + "/"):
-                rest = old_loc[len(self.location().rstrip("/")) + 1:]
-                select = rest.split("/")[0]
+            base = self.location().rstrip("/\\")
+            if old_loc.startswith(base) and old_loc[len(base):len(base) + 1] in ("/", "\\"):
+                rest = old_loc[len(base) + 1:]
+                select = re.split(r"[/\\]", rest)[0] or None
         if self.filter_edit.isVisible() and not keep_marks:
             self.filter_edit.clear()
         self.select_name(select) if select else self.select_row(0)
@@ -693,7 +695,7 @@ class FilePanel(QtWidgets.QWidget):
         if not config.get("show_dotdot", True):
             return None
         if self.fs.kind == "local":
-            if self.inner == "/":
+            if is_root(self.inner):
                 return None
             return vfs.Entry("..", True, path=self.fs.parent(self.inner))
         if self.fs.kind == "archive":
@@ -721,7 +723,7 @@ class FilePanel(QtWidgets.QWidget):
         if self.fs.kind == "local" and not os.path.isdir(self.inner):
             # directory vanished: go to the nearest existing parent
             p = self.inner
-            while p != "/" and not os.path.isdir(p):
+            while not is_root(p) and not os.path.isdir(p):
                 p = os.path.dirname(p)
             self.set_location(p)
             return
@@ -758,8 +760,8 @@ class FilePanel(QtWidgets.QWidget):
                 self.set_location(self.fs.display(self.fs.parent(self.inner)),
                                   select=self.inner.rstrip("/").rsplit("/", 1)[-1])
             return
-        if self.inner != "/":
-            self.set_location(self.fs.parent(self.inner), select=os.path.basename(self.inner.rstrip("/")))
+        if not is_root(self.inner):
+            self.set_location(self.fs.parent(self.inner), select=os.path.basename(strip_sep(self.inner)))
 
     def go_root(self):
         if self.fs.kind == "archive":
@@ -767,7 +769,7 @@ class FilePanel(QtWidgets.QWidget):
         elif self.fs.kind == "ftp":
             self.set_location(self.fs.display("/"))
         else:
-            self.set_location("/")
+            self.set_location(os.path.splitdrive(self.inner)[0] + os.sep if self.fs.kind == "local" else os.sep)
 
     def go_back(self):
         if self.hist_pos > 0:
@@ -1241,7 +1243,7 @@ class FilePanel(QtWidgets.QWidget):
             return os.path.basename(self.fs.archive) + (("/" + self.inner) if self.inner else "")
         if self.fs.kind == "ftp":
             return self.fs.host + ":" + (self.inner.rstrip("/").rsplit("/", 1)[-1] or "/")
-        t = os.path.basename(self.inner.rstrip("/")) or "/"
+        t = os.path.basename(strip_sep(self.inner)) or strip_sep(self.inner)
         if self.inner == os.path.expanduser("~"):
             t = "~"
         if self.locked:
@@ -1310,7 +1312,7 @@ class DriveBar(QtWidgets.QWidget):
         best, best_len = None, -1
         if path:
             for _letter, _l, dp, _ic in self.drives:
-                if (path == dp or path.startswith(dp.rstrip("/") + "/")) and len(dp) > best_len:
+                if (path == dp or path.startswith(strip_sep(dp).rstrip("/\\") + os.sep)) and len(dp) > best_len:
                     best, best_len = dp, len(dp)
         return best
 
@@ -1330,7 +1332,7 @@ class DriveBar(QtWidgets.QWidget):
         best_len = -1
         if d:
             for i, (_letter, _l, path, _ic) in enumerate(self.drives):
-                if (d == path or d.startswith(path.rstrip("/") + "/")) and len(path) > best_len:
+                if (d == path or d.startswith(strip_sep(path).rstrip("/\\") + os.sep)) and len(path) > best_len:
                     best, best_len = i, len(path)
         if best >= 0:
             self.combo.setCurrentIndex(best)

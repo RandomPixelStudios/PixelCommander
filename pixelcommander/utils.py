@@ -121,10 +121,53 @@ PSEUDO_FS = {"proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2"
 
 
 IN_FLATPAK = os.path.exists("/.flatpak-info")
+IS_WINDOWS = os.name == "nt"
+
+
+def strip_sep(path):
+    """path without trailing separators, but roots ("/", "C:\\") stay roots."""
+    q = path.rstrip("/\\") if IS_WINDOWS else path.rstrip("/")
+    if not q:
+        return os.sep
+    if IS_WINDOWS and q.endswith(":"):
+        return q + os.sep
+    return q
+
+
+def is_root(path):
+    return os.path.dirname(strip_sep(path)) == strip_sep(path)
+
+
+def gvfs_dir():
+    """GVFS FUSE mount folder of the current user ("" where GVFS does not exist)."""
+    return "" if IS_WINDOWS else "/run/user/%d/gvfs" % os.getuid()
+
+
+def _windows_drives():
+    try:
+        roots = os.listdrives()  # Python 3.12+
+    except AttributeError:
+        import ctypes
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        roots = ["%s:\\" % chr(65 + i) for i in range(26) if mask >> i & 1]
+    drives = []
+    for r in roots:
+        icon = "drive-harddisk"
+        try:
+            import ctypes
+            kind = ctypes.windll.kernel32.GetDriveTypeW(r)
+            icon = {2: "drive-removable-media", 4: "folder-remote", 5: "media-optical"}.get(kind, icon)
+        except Exception:  # noqa: BLE001
+            pass
+        drives.append((r.rstrip("\\"), r, icon))
+    drives.append(("~", os.path.expanduser("~"), "user-home"))
+    return drives
 
 
 def list_drives():
     """Return list of (label, path, icon_name)."""
+    if IS_WINDOWS:
+        return _windows_drives()
     home = os.path.expanduser("~")
     drives = [("/", "/", "drive-harddisk"), ("~", home, "user-home")]
     seen = {"/", home}
@@ -153,7 +196,7 @@ def list_drives():
         if fstype.startswith(("nfs", "cifs", "smb", "sshfs", "fuse.sshfs")):
             icon = "folder-remote"
         drives.append((os.path.basename(mnt) or mnt, mnt, icon))
-    gvfs = "/run/user/%d/gvfs" % os.getuid()
+    gvfs = gvfs_dir()
     if os.path.isdir(gvfs):
         try:
             for n in sorted(os.listdir(gvfs)):
@@ -191,7 +234,7 @@ def _trash_dir_for(path):
     except OSError:
         return home_trash
     top = mount_point(path)
-    uid = os.getuid()
+    uid = os.getuid()  # only reached on Linux (Windows uses the Recycle Bin)
     cand = os.path.join(top, ".Trash", str(uid))
     shared = os.path.join(top, ".Trash")
     if os.path.isdir(shared) and not os.path.islink(shared) and os.stat(shared).st_mode & stat.S_ISVTX:
@@ -199,8 +242,26 @@ def _trash_dir_for(path):
     return os.path.join(top, ".Trash-%d" % uid)
 
 
+def _windows_trash(path):
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(None, FO_DELETE, os.path.abspath(path) + "\0", None,
+                         FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI, False, None, None)
+    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if rc or op.fAnyOperationsAborted:
+        raise OSError("Could not move to the Recycle Bin: %s (code %d)" % (path, rc))
+
+
 def move_to_trash(path):
     """Move path to the trash. Raises OSError on failure."""
+    if IS_WINDOWS:
+        return _windows_trash(path)
     gio = shutil.which("gio")
     trash = _trash_dir_for(path)
     files = os.path.join(trash, "files")
@@ -253,6 +314,12 @@ def _detach(args, cwd=None):
 
 
 def open_default(path, cwd=None):
+    if IS_WINDOWS:
+        try:
+            os.startfile(path)
+            return True
+        except OSError:
+            return False
     for opener in ("xdg-open", "gio"):
         exe = shutil.which(opener)
         if exe:
@@ -264,7 +331,7 @@ def open_default(path, cwd=None):
 def run_command_template(template, path=None, cwd=None):
     """Run "editor %s" or "editor" with path appended."""
     try:
-        parts = shlex.split(template)
+        parts = shlex.split(template, posix=not IS_WINDOWS)
     except ValueError:
         parts = template.split()
     if not parts:
@@ -280,6 +347,11 @@ def run_command_template(template, path=None, cwd=None):
 
 
 def terminal_args(cmd=None, cwd=None, hold=True):
+    if IS_WINDOWS:
+        term = config.get("terminal") or "cmd"
+        if os.path.basename(term).lower().startswith("powershell") or term.lower() == "pwsh":
+            return [term] + (["-NoExit"] if hold else []) + (["-Command", cmd] if cmd else [])
+        return ["cmd", "/K" if hold or not cmd else "/C"] + ([cmd] if cmd else [])
     term = config.get("terminal") or "xterm"
     exe = shlex.split(term)
     name = os.path.basename(exe[0])
@@ -304,6 +376,8 @@ def open_terminal(cwd, cmd=None, hold=True):
 
 
 def is_executable_file(path):
+    if IS_WINDOWS:
+        return os.path.isfile(path) and path.lower().endswith((".exe", ".bat", ".cmd", ".com"))
     try:
         st = os.stat(path)
     except OSError:
@@ -388,6 +462,8 @@ def find_dir_nocase(path):
     path = os.path.normpath(path)
     if os.path.isdir(path):
         return path
+    if IS_WINDOWS:
+        return None  # file names are case-insensitive anyway
     cur = "/"
     for part in [x for x in path.split("/") if x]:
         nxt = os.path.join(cur, part)
@@ -462,6 +538,8 @@ def drive_letters(drives=None):
     """Return [(letter, label, path, icon)] sorted by letter. Letters are stable (stored in the config)."""
     if drives is None:
         drives = list_drives()
+    if IS_WINDOWS:  # real drive letters
+        return [((path[0].lower() if label != "~" else ""), label, path, icon) for label, path, icon in drives]
     mapping = dict(config.get("drive_letters") or {})
     used = set(mapping.values())
     changed = False
@@ -505,7 +583,7 @@ _DRIVE_RX = re.compile(r"^([A-Za-z]):(?:[\\/](.*))?$")
 def expand_drive(location):
     """"c:" / "D:\\sub" / "d:/sub" -> real path, otherwise unchanged."""
     m = _DRIVE_RX.match(location.strip())
-    if not m:
+    if IS_WINDOWS or not m:
         return location
     base = path_for_letter(m.group(1))
     if not base:

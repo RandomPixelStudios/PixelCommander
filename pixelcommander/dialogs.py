@@ -1,11 +1,15 @@
 """Various dialogs: copy/move, attributes, properties, pack/unpack, checksums, split/combine, settings, hotlist."""
-import grp
 import hashlib
 import os
-import pwd
 import stat
 import time
 import zlib
+
+try:
+    import grp
+    import pwd
+except ImportError:  # Windows: no Unix users/groups
+    grp = pwd = None
 
 from .config import config
 from .qt import QtCore, QtGui, QtWidgets, Qt, Signal, qexec
@@ -81,14 +85,14 @@ PERM_BITS = [("Owner", stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR),
 def _uname(uid):
     try:
         return pwd.getpwuid(uid).pw_name
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, AttributeError):
         return str(uid)
 
 
 def _gname(gid):
     try:
         return grp.getgrgid(gid).gr_name
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, AttributeError):
         return str(gid)
 
 
@@ -223,12 +227,12 @@ class AttributesDialog(QtWidgets.QDialog):
         if self.owner.currentText() != self.orig_owner or len(self.paths) > 1 and self.owner.currentText():
             try:
                 uid = pwd.getpwnam(self.owner.currentText()).pw_uid
-            except KeyError:
+            except (KeyError, AttributeError):
                 uid = -1
         if self.group.currentText() != self.orig_group or len(self.paths) > 1 and self.group.currentText():
             try:
                 gid = grp.getgrnam(self.group.currentText()).gr_gid
-            except KeyError:
+            except (KeyError, AttributeError):
                 gid = -1
         mt = self.dt.dateTime().toSecsSinceEpoch() if self.time_group.isChecked() else None
         for t in targets:
