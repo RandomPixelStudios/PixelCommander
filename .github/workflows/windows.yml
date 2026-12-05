@@ -43,7 +43,8 @@ jobs:
       - name: Smoke test (start the app for a few seconds)
         shell: python
         run: |
-          import sys
+          import os, sys
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
           from pixelcommander.qt import QtWidgets, QtCore
           from pixelcommander import mainwindow
           app = QtWidgets.QApplication(sys.argv)
