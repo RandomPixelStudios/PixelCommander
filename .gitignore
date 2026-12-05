@@ -5,3 +5,7 @@ dist/
 /src/
 /pkg/
 /pixelcommander-src/
+/flatpak/build-dir/
+/flatpak/repo/
+/flatpak/.flatpak-builder/
+.flatpak-builder/

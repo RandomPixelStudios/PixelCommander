@@ -10,7 +10,7 @@ from .config import config
 from .qt import QtCore, QtGui, QtWidgets, Qt, QAction, qexec, CTRL, SHIFT, event_pos
 from .panel import TabbedPanel, MODE_FULL, MODE_BRIEF, MODE_THUMBS, MODE_TREE
 from .model import COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR
-from .utils import (find_dir_nocase, Mask, human_size, open_default, open_terminal, run_command_template,
+from .utils import (IN_FLATPAK, find_dir_nocase, Mask, human_size, open_default, open_terminal, run_command_template,
                     is_executable_file,
                     icons, theme_icon, split_ext, text_icon)
 from .viewer import Lister, ListerWidget
@@ -403,18 +403,25 @@ class PixelCommander(QtWidgets.QMainWindow):
         # view menu toggles
         vm = menus["config"]
         vm.addSeparator()
-        for key, label in [("show_buttonbar", "Buttonleiste"), ("show_drivebar", "Laufwerksleisten"),
-                           ("show_cmdline", "Kommandozeile"), ("show_fkeys", "Funktionstastenleiste"),
-                           ("check_updates", "Beim Start nach Updates suchen")]:
+        toggles = [("show_buttonbar", "Buttonleiste"), ("show_drivebar", "Laufwerksleisten"),
+                   ("show_cmdline", "Kommandozeile"), ("show_fkeys", "Funktionstastenleiste")]
+        if not IN_FLATPAK:  # Flatpak updates come from Flatpak/Flathub, not from the app
+            toggles.append(("check_updates", "Beim Start nach Updates suchen"))
+        for key, label in toggles:
             a = vm.addAction(label)
             a.setCheckable(True)
             a.setChecked(bool(config.get(key)))
             a.toggled.connect(lambda c, k=key: (config.__setitem__(k, c), self.apply_settings()))
-        from .updater import UpdateButton
-        self.update_button = UpdateButton(self)
-        mb.setCornerWidget(self.update_button, Qt.Corner.TopRightCorner)
-        if config.get("check_updates", True):
-            QtCore.QTimer.singleShot(3000, self.update_button.check)
+        self.update_button = None
+        if IN_FLATPAK:
+            if "cm_CheckUpdates" in self.actions:
+                self.actions["cm_CheckUpdates"].setVisible(False)
+        else:
+            from .updater import UpdateButton
+            self.update_button = UpdateButton(self)
+            mb.setCornerWidget(self.update_button, Qt.Corner.TopRightCorner)
+            if config.get("check_updates", True):
+                QtCore.QTimer.singleShot(3000, self.update_button.check)
         self.hotlist_menu = None
 
     def _build_buttonbar(self):
@@ -579,8 +586,13 @@ class PixelCommander(QtWidgets.QMainWindow):
     # ------------------------------------------------------------ open / view / edit
     def open_file(self, panel, path):
         if vfs.is_archive_name(path) and vfs.archive_backend(path):
-            if panel.set_location(path):
-                return
+            try:
+                vfs.get_archive_fs(path)  # cached; fails for files the archive tools can't read
+            except vfs.ArchiveError:
+                pass  # not browsable (e.g. unsupported format): open it like any other file
+            else:
+                if panel.set_location(path):
+                    return
         if is_image(path) and config.get("internal_image_viewer", True):
             self.view_image(path, [x.path for x in panel.model.entries if not x.is_dir and x.path])
             return
@@ -2139,7 +2151,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         qexec(dlg)
 
     def cmd_CheckUpdates(self):
-        self.update_button.check(manual=True)
+        if self.update_button is not None:
+            self.update_button.check(manual=True)
 
     def cmd_About(self):
         from .qt import QT6
