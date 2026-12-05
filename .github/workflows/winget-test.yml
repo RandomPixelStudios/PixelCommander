@@ -73,6 +73,25 @@ jobs:
           }
           if (-not $ok) { throw "installer hangs" }
 
+      - name: winget install with time limit and winget's own logs
+        shell: pwsh
+        run: |
+          winget settings --enable LocalManifestFiles
+          # remove what the direct test installed
+          foreach ($u in "$env:LOCALAPPDATA\Programs\PixelCommander\unins000.exe", "$env:ProgramFiles\PixelCommander\unins000.exe") {
+            if (Test-Path $u) { Start-Process $u -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait }
+          }
+          Start-Sleep 5
+          $p = Start-Process winget -ArgumentList "install --manifest `"${{ steps.m.outputs.dir }}`" --scope user --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs --log `"$PWD\wg.log`"" -PassThru -RedirectStandardOutput wgout.txt
+          if (-not $p.WaitForExit(240000)) { "TIMEOUT: winget still running after 4 minutes" } else { "winget exit code: $($p.ExitCode)" }
+          "--- running processes"
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match "setup|is-|winget|AppInstaller|PixelCommander" } | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-List | Out-String -Width 300
+          "--- winget log"
+          if (Test-Path wg.log) { Get-Content wg.log | Select-Object -Last 60 }
+          Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { "--- diag log $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
+          "--- installed?"; Test-Path "$env:LOCALAPPDATA\Programs\PixelCommander\PixelCommander.exe"
+          Get-Process | Where-Object { $_.ProcessName -match "winget|setup|^is-" } | Stop-Process -Force -ErrorAction SilentlyContinue
+
       - name: Install, run and uninstall (user + machine scope)
         timeout-minutes: 10
         shell: pwsh
