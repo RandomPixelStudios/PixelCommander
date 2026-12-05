@@ -83,12 +83,14 @@ jobs:
           }
           Start-Sleep 5
           $p = Start-Process winget -ArgumentList "install --manifest `"${{ steps.m.outputs.dir }}`" --scope user --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs --log `"$PWD\wg.log`"" -PassThru -RedirectStandardOutput wgout.txt
-          if (-not $p.WaitForExit(240000)) { "TIMEOUT: winget still running after 4 minutes" } else { "winget exit code: $($p.ExitCode)" }
+          if (-not $p.WaitForExit(90000)) { "TIMEOUT: winget still running after 90 seconds" } else { "winget exit code: $($p.ExitCode)" }
           "--- running processes"
           Get-CimInstance Win32_Process | Where-Object { $_.Name -match "setup|is-|winget|AppInstaller|PixelCommander" } | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-List | Out-String -Width 300
           "--- winget log"
           if (Test-Path wg.log) { Get-Content wg.log | Select-Object -Last 60 }
           Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { "--- diag log $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
+          "--- Mark of the Web on the downloaded installer"
+          Get-ChildItem "$env:TEMP\WinGet" -Recurse -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue }
           "--- installed?"; Test-Path "$env:LOCALAPPDATA\Programs\PixelCommander\PixelCommander.exe"
           Get-Process | Where-Object { $_.ProcessName -match "winget|setup|^is-" } | Stop-Process -Force -ErrorAction SilentlyContinue
 
@@ -105,6 +107,9 @@ jobs:
             if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
           }
           $env:QT_QPA_PLATFORM = "offscreen"
+          # The runner has no desktop: Windows' "unknown publisher" warning for downloaded unsigned files
+          # would wait forever. Skip that zone check here (an interactive user would just see the prompt).
+          $env:SEE_MASK_NOZONECHECKS = "1"
           $m = "${{ steps.m.outputs.dir }}"
           foreach ($scope in "user", "machine") {
             "== scope $scope"
