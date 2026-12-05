@@ -30,9 +30,17 @@ jobs:
       - name: Install the winget client
         shell: pwsh
         run: |
-          Install-PackageProvider -Name NuGet -Force | Out-Null
-          Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery -Scope AllUsers
+          Import-Module Microsoft.WinGet.Client
           Repair-WinGetPackageManager -AllUsers -Latest -Force
+          $wg = Get-Command winget -ErrorAction SilentlyContinue
+          if (-not $wg) {
+            # the client is installed as an app package; make winget.exe reachable for the next steps
+            $dir = (Get-ChildItem "$env:ProgramFiles\WindowsApps" -Directory -Filter "Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe" | Sort-Object Name | Select-Object -Last 1).FullName
+            "$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH += ";$dir"
+          }
           winget --version
 
       - name: winget validate
