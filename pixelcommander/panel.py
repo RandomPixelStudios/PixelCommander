@@ -1,12 +1,13 @@
 """File panel widgets: views, single panel, tabbed panel with drive bar."""
 import os
 import re
+import time
 
 from .config import config
 from .model import FileListModel, COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR
 from .qt import (QtCore, QtGui, QtWidgets, Qt, Signal, qexec, CTRL, SHIFT, ALT, KEYPAD, global_pos, event_pos,
                  QActionGroup)
-from .utils import Mask, disk_free, format_size, human_size, icons, is_root, list_drives, strip_sep, theme_icon
+from .utils import Mask, disk_free, format_size, format_time, human_size, icons, is_root, list_drives, strip_sep, theme_icon
 from . import vfs
 
 MODE_FULL, MODE_BRIEF, MODE_THUMBS, MODE_TREE = "full", "brief", "thumbs", "tree"
@@ -495,6 +496,14 @@ class FilePanel(QtWidgets.QWidget):
         widths = config.get("columns") or [260, 60, 100, 130, 90]
         for i, w in enumerate(widths[:5]):
             self.full.setColumnWidth(i, w)
+        # marked rows are bold: make sure date and size still fit without "…"
+        bold = QtGui.QFont(self.full.font())
+        bold.setBold(True)
+        fm = QtGui.QFontMetrics(bold)
+        for col, sample in ((COL_DATE, format_time(time.time())), (COL_SIZE, "<DIR>  999.9 k")):
+            need = fm.horizontalAdvance(sample) + 18
+            if self.full.columnWidth(col) < need:
+                self.full.setColumnWidth(col, need)
         hdr.setSectionResizeMode(COL_NAME, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.full.sortByColumn(COL_NAME, Qt.SortOrder.AscendingOrder)
 
