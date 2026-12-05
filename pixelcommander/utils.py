@@ -20,7 +20,7 @@ def format_size(n, mode=None):
         return ""
     mode = mode or config.get("size_format", "bytes")
     if mode == "bytes":
-        return "{:,}".format(n).replace(",", ".")
+        return "{:,}".format(n)
     return human_size(n)
 
 
@@ -33,7 +33,7 @@ def human_size(n):
         if f < 1024 or u == units[-1]:
             if u == "B":
                 return "%d B" % n
-            return ("%.1f %s" % (f, u)).replace(".", ",")
+            return "%.1f %s" % (f, u)
         f /= 1024.0
     return str(n)
 
@@ -42,7 +42,7 @@ def format_time(ts):
     if ts is None:
         return ""
     dt = QtCore.QDateTime.fromSecsSinceEpoch(int(ts))
-    return dt.toString(config.get("date_format", "dd.MM.yyyy HH:mm"))
+    return dt.toString(config.get("date_format", "yyyy-MM-dd HH:mm"))
 
 
 def format_mode(mode):
@@ -289,7 +289,7 @@ def terminal_args(cmd=None, cwd=None, hold=True):
         if name == "konsole":
             return exe + ["--workdir", cwd or os.getcwd()]
         return exe
-    shell_cmd = cmd + ('; echo; read -p "[Enter] zum Schließen" _' if hold else "")
+    shell_cmd = cmd + ('; echo; read -p "[Enter] to close" _' if hold else "")
     if name in ("gnome-terminal", "tilix"):
         return exe + ["--", "bash", "-c", shell_cmd]
     if name in ("xfce4-terminal", "mate-terminal", "lxterminal"):

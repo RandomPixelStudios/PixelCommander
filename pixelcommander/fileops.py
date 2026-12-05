@@ -116,12 +116,12 @@ class FileOpWorker(QtCore.QThread):
             getattr(self, "do_" + self.op)(**self.kw)
             msg = ""
             if self.errors:
-                msg = "%d Fehler:\n" % len(self.errors) + "\n".join(self.errors[:30])
+                msg = "%d error(s):\n" % len(self.errors) + "\n".join(self.errors[:30])
             self.done.emit(not self.errors, msg)
         except Cancelled:
-            self.done.emit(False, "Abgebrochen")
+            self.done.emit(False, "Cancelled")
         except Exception as ex:  # noqa: BLE001
-            self.done.emit(False, "Fehler: %s" % ex)
+            self.done.emit(False, "Error: %s" % ex)
 
     # ------------------------------------------------------------ copy / move
     def _plan(self, sources, dest_dir, new_name, mask):
@@ -137,7 +137,7 @@ class FileOpWorker(QtCore.QThread):
                 rs = os.path.realpath(src)
                 rd = os.path.realpath(dst)
                 if rd == rs or rd.startswith(rs + os.sep):
-                    raise Exception("Ein Verzeichnis kann nicht in sich selbst kopiert werden:\n" + src)
+                    raise Exception("A folder cannot be copied into itself:\n" + src)
                 items.append((src, dst, "dir"))
                 for root, dirs, files in os.walk(src):
                     self.check()
@@ -176,7 +176,7 @@ class FileOpWorker(QtCore.QThread):
     def _copy_file(self, src, dst, line):
         if os.path.lexists(dst):
             if os.path.samefile(src, dst) if os.path.exists(dst) else False:
-                raise Exception("Quelle und Ziel sind identisch: " + src)
+                raise Exception("Source and target are identical: " + src)
             dst = self.resolve_conflict(src, dst)
             if dst is None:
                 try:
@@ -224,7 +224,7 @@ class FileOpWorker(QtCore.QThread):
 
     def do_copy(self, sources, dest_dir, new_name=None, mask=None, move=False):
         mask = Mask(mask) if mask and mask.strip() not in ("*", "*.*") else None
-        verb = "Verschiebe" if move else "Kopiere"
+        verb = "Moving" if move else "Copying"
         if not os.path.isdir(dest_dir):
             os.makedirs(dest_dir, exist_ok=True)
         if move and not mask:
@@ -267,7 +267,7 @@ class FileOpWorker(QtCore.QThread):
                     if kind == "dir":
                         if not os.path.isdir(dst):
                             if os.path.lexists(dst):
-                                raise Exception("Ziel existiert als Datei: " + dst)
+                                raise Exception("Target exists as a file: " + dst)
                             os.makedirs(dst)
                         dirs_made.append((src, dst))
                     elif kind == "link":
@@ -302,7 +302,7 @@ class FileOpWorker(QtCore.QThread):
                         os.unlink(src)
                 except OSError:
                     pass
-        self.emit_progress("Fertig", "", 100, True)
+        self.emit_progress("Done", "", 100, True)
 
     # ------------------------------------------------------------ delete
     def do_delete(self, sources, trash=True):
@@ -311,13 +311,13 @@ class FileOpWorker(QtCore.QThread):
             for i, src in enumerate(sources):
                 self.check()
                 self.done_bytes = i
-                self.emit_progress("In den Papierkorb: " + src, os.path.basename(src), 0, True)
+                self.emit_progress("To trash: " + src, os.path.basename(src), 0, True)
                 while True:
                     try:
                         move_to_trash(src)
                         break
                     except Exception as ex:  # noqa: BLE001
-                        if self.handle_error("Papierkorb: " + src, ex) != "retry":
+                        if self.handle_error("Trash: " + src, ex) != "retry":
                             break
             return
         items = []
@@ -337,7 +337,7 @@ class FileOpWorker(QtCore.QThread):
         for i, (p, is_dir) in enumerate(items):
             self.check()
             self.done_bytes = i
-            self.emit_progress("Lösche " + p, os.path.basename(p), 100)
+            self.emit_progress("Deleting " + p, os.path.basename(p), 100)
             while True:
                 try:
                     if is_dir:
@@ -348,7 +348,7 @@ class FileOpWorker(QtCore.QThread):
                 except FileNotFoundError:
                     break
                 except Exception as ex:  # noqa: BLE001
-                    if self.handle_error("Löschen: " + p, ex) != "retry":
+                    if self.handle_error("Delete: " + p, ex) != "retry":
                         break
 
     # ------------------------------------------------------------ ftp
@@ -356,7 +356,7 @@ class FileOpWorker(QtCore.QThread):
         try:
             return fs.new_connection()
         except Exception as ex:  # noqa: BLE001
-            raise RuntimeError("FTP-Verbindung fehlgeschlagen: %s" % ex) from ex
+            raise RuntimeError("FTP connection failed: %s" % ex) from ex
 
     @staticmethod
     def _ftp_quit(ftp):
@@ -394,7 +394,7 @@ class FileOpWorker(QtCore.QThread):
             os.makedirs(dest_dir, exist_ok=True)
             for remote, local, is_dir, _size in plan:
                 self.check()
-                line = "Lade herunter %s\n→ %s" % (fs.display(remote), local)
+                line = "Downloading %s\n→ %s" % (fs.display(remote), local)
                 while True:
                     try:
                         if is_dir:
@@ -409,7 +409,7 @@ class FileOpWorker(QtCore.QThread):
                     except (Cancelled, RuntimeError):
                         raise
                     except Exception as ex:  # noqa: BLE001
-                        if self.handle_error("Herunterladen: " + remote, ex) != "retry":
+                        if self.handle_error("Download: " + remote, ex) != "retry":
                             break
         finally:
             self._ftp_quit(ftp)
@@ -440,7 +440,7 @@ class FileOpWorker(QtCore.QThread):
             existing = {}
             for local, remote, is_dir, _size in plan:
                 self.check()
-                line = "Lade hoch %s\n→ %s" % (local, fs.display(remote))
+                line = "Uploading %s\n→ %s" % (local, fs.display(remote))
                 while True:
                     try:
                         if is_dir:
@@ -467,7 +467,7 @@ class FileOpWorker(QtCore.QThread):
                     except Cancelled:
                         raise
                     except Exception as ex:  # noqa: BLE001
-                        if self.handle_error("Hochladen: " + local, ex) != "retry":
+                        if self.handle_error("Upload: " + local, ex) != "retry":
                             break
         finally:
             self._ftp_quit(ftp)
@@ -477,13 +477,13 @@ class FileOpWorker(QtCore.QThread):
         try:
             for remote, is_dir in items:
                 self.check()
-                self.emit_progress("Lösche %s" % fs.display(remote), remote.rsplit("/", 1)[-1], 0, True)
+                self.emit_progress("Deleting %s" % fs.display(remote), remote.rsplit("/", 1)[-1], 0, True)
                 while True:
                     try:
                         fs.delete(ftp, remote, is_dir)
                         break
                     except Exception as ex:  # noqa: BLE001
-                        if self.handle_error("Löschen: " + remote, ex) != "retry":
+                        if self.handle_error("Delete: " + remote, ex) != "retry":
                             break
         finally:
             self._ftp_quit(ftp)
@@ -499,7 +499,7 @@ class FileOpWorker(QtCore.QThread):
             if name is not None:
                 state["name"] = name
             self.done_bytes += n
-            self.emit_progress("Entpacke aus %s\n→ %s" % (os.path.basename(archive), dest_dir), state["name"], 0)
+            self.emit_progress("Unpacking from %s\n→ %s" % (os.path.basename(archive), dest_dir), state["name"], 0)
 
         os.makedirs(dest_dir, exist_ok=True)
         fs.extract(inner_paths, base_inner, dest_dir, prog, lambda: self.cancel)
@@ -531,14 +531,14 @@ class FileOpWorker(QtCore.QThread):
                     sub_total = 0
                 else:
                     sub_total = 0
-                self.emit_progress("Entpacke %s\n→ %s" % (a, d), os.path.basename(a), 0, True)
+                self.emit_progress("Unpacking %s\n→ %s" % (a, d), os.path.basename(a), 0, True)
                 fs.extract(top, "", d, lambda name, n: (self.check(), self.emit_progress(
-                    "Entpacke %s\n→ %s" % (a, d), name or os.path.basename(a), 0)), lambda: self.cancel)
+                    "Unpacking %s\n→ %s" % (a, d), name or os.path.basename(a), 0)), lambda: self.cancel)
                 self.done_bytes += os.path.getsize(a) + sub_total
             except Cancelled:
                 raise
             except Exception as ex:  # noqa: BLE001
-                if self.handle_error("Entpacken: " + a, ex) == "retry":
+                if self.handle_error("Unpack: " + a, ex) == "retry":
                     continue
 
     def do_pack(self, sources, base_dir, archive, fmt, move=False, level=6, password=None):
@@ -563,7 +563,7 @@ class FileOpWorker(QtCore.QThread):
                     self.total += os.lstat(s).st_size
                 except OSError:
                     pass
-        line = "Packe nach " + archive
+        line = "Packing to " + archive
         if fmt == "zip":
             comp = zipfile.ZIP_DEFLATED if level > 0 else zipfile.ZIP_STORED
             mode = "a" if os.path.exists(archive) and zipfile.is_zipfile(archive) else "w"
@@ -597,7 +597,7 @@ class FileOpWorker(QtCore.QThread):
         elif fmt == "7z":
             exe = vfs.sevenzip()
             if not exe:
-                raise Exception("7z ist nicht installiert (Paket p7zip-full bzw. 7zip)")
+                raise Exception("7z is not installed (package p7zip-full or 7zip)")
             self.emit_progress(line, "", 0, True)
             cmd = [exe, "a", "-mx=%d" % min(9, max(0, level)), archive]
             if password:
@@ -609,30 +609,30 @@ class FileOpWorker(QtCore.QThread):
             self.done_bytes = self.total
         if move:
             self.do_delete(sources, trash=False)
-        self.emit_progress("Fertig", "", 100, True)
+        self.emit_progress("Done", "", 100, True)
 
 
 class OverwriteDialog(QtWidgets.QDialog):
     def __init__(self, src, dst, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Datei existiert bereits")
+        self.setWindowTitle("File already exists")
         self.result_value = "cancel"
         lay = QtWidgets.QVBoxLayout(self)
 
         def info(p):
             try:
                 st = os.stat(p)
-                return "%s Bytes, %s" % (format_size(st.st_size, "bytes"), format_time(st.st_mtime))
+                return "%s bytes, %s" % (format_size(st.st_size, "bytes"), format_time(st.st_mtime))
             except OSError:
                 return "?"
 
-        lay.addWidget(QtWidgets.QLabel("<b>Überschreiben:</b> %s<br>%s<br><br><b>mit:</b> %s<br>%s" % (
+        lay.addWidget(QtWidgets.QLabel("<b>Overwrite:</b> %s<br>%s<br><br><b>with:</b> %s<br>%s" % (
             dst.replace("&", "&amp;"), info(dst), src.replace("&", "&amp;"), info(src))))
         grid = QtWidgets.QGridLayout()
-        buttons = [("Überschreiben", "overwrite"), ("Alle überschreiben", "all"),
-                   ("Überspringen", "skip"), ("Alle überspringen", "skip_all"),
-                   ("Ältere überschreiben", "older_all"), ("Umbenennen…", "rename_ask"),
-                   ("Automatisch umbenennen", "rename_all"), ("Abbrechen", "cancel")]
+        buttons = [("Overwrite", "overwrite"), ("Overwrite all", "all"),
+                   ("Skip", "skip"), ("Skip all", "skip_all"),
+                   ("Overwrite older", "older_all"), ("Rename…", "rename_ask"),
+                   ("Rename automatically", "rename_all"), ("Cancel", "cancel")]
         for i, (label, val) in enumerate(buttons):
             b = QtWidgets.QPushButton(label)
             b.clicked.connect(lambda _c=False, v=val: self._choose(v))
@@ -644,7 +644,7 @@ class OverwriteDialog(QtWidgets.QDialog):
 
     def _choose(self, v):
         if v == "rename_ask":
-            name, ok = QtWidgets.QInputDialog.getText(self, "Umbenennen", "Neuer Name:",
+            name, ok = QtWidgets.QInputDialog.getText(self, "Rename", "New name:",
                                                       text=os.path.basename(self.dst))
             if not ok or not name:
                 return
@@ -662,7 +662,7 @@ class ProgressDialog(QtWidgets.QDialog):
         self.setMinimumWidth(520)
         self.worker = worker
         lay = QtWidgets.QVBoxLayout(self)
-        self.line = QtWidgets.QLabel("Vorbereitung…")
+        self.line = QtWidgets.QLabel("Preparing…")
         self.line.setWordWrap(True)
         self.line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.line)
@@ -674,8 +674,8 @@ class ProgressDialog(QtWidgets.QDialog):
         lay.addWidget(self.speed)
         row = QtWidgets.QHBoxLayout()
         self.pause_btn = QtWidgets.QPushButton("Pause")
-        self.bg_btn = QtWidgets.QPushButton("Hintergrund")
-        self.cancel_btn = QtWidgets.QPushButton("Abbrechen")
+        self.bg_btn = QtWidgets.QPushButton("Background")
+        self.cancel_btn = QtWidgets.QPushButton("Cancel")
         row.addStretch(1)
         for b in (self.pause_btn, self.bg_btn, self.cancel_btn):
             row.addWidget(b)
@@ -695,7 +695,7 @@ class ProgressDialog(QtWidgets.QDialog):
     def toggle_pause(self):
         if self.worker.paused.is_set():
             self.worker.paused.clear()
-            self.pause_btn.setText("Fortsetzen")
+            self.pause_btn.setText("Continue")
         else:
             self.worker.paused.set()
             self.pause_btn.setText("Pause")
@@ -714,7 +714,7 @@ class ProgressDialog(QtWidgets.QDialog):
         el = time.monotonic() - self.started
         if el > 0.5 and self.worker.op in ("copy", "extract", "pack", "unpack", "ftp_download", "ftp_upload"):
             spd = self.worker.done_bytes / el
-            self.speed.setText("%s/s  –  %s von %s" % (human_size(int(spd)), human_size(self.worker.done_bytes),
+            self.speed.setText("%s/s  –  %s of %s" % (human_size(int(spd)), human_size(self.worker.done_bytes),
                                                           human_size(self.worker.total)))
 
     def on_ask(self, req):
@@ -727,12 +727,12 @@ class ProgressDialog(QtWidgets.QDialog):
         elif req["kind"] == "error":
             box = QtWidgets.QMessageBox(self)
             box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-            box.setWindowTitle("Fehler")
+            box.setWindowTitle("Error")
             box.setText(req["text"])
-            retry = box.addButton("Wiederholen", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            skip = box.addButton("Überspringen", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            skip_all = box.addButton("Alle überspringen", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("Abbrechen", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            retry = box.addButton("Redo", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            skip = box.addButton("Skip", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            skip_all = box.addButton("Skip all", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Cancel", QtWidgets.QMessageBox.ButtonRole.RejectRole)
             qexec(box)
             c = box.clickedButton()
             self.worker.answer = {retry: "retry", skip: "skip", skip_all: "skip_all"}.get(c, "cancel")
@@ -741,7 +741,7 @@ class ProgressDialog(QtWidgets.QDialog):
         self._show_timer.stop()
         self.finished_op.emit(ok, msg)
         self.hide()
-        if msg and msg != "Abgebrochen":
+        if msg and msg != "Cancelled":
             QtWidgets.QMessageBox.warning(self.parent(), self.windowTitle(), msg)
         self.deleteLater()
 

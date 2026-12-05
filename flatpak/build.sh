@@ -8,5 +8,5 @@ flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/fl
 flatpak-builder --user --install-deps-from=flathub --force-clean --install --repo=repo build-dir $ID.yml
 mkdir -p ../dist
 flatpak build-bundle repo ../dist/PixelCommander.flatpak $ID
-echo "Installiert. Start: flatpak run $ID"
+echo "Installed. Run: flatpak run $ID"
 echo "Bundle: $(cd ../dist && pwd)/PixelCommander.flatpak"

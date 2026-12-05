@@ -40,15 +40,15 @@ class CopyDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(QtWidgets.QLabel("%s %s nach:" % ("Verschiebe" if move else "Kopiere", what)))
+        lay.addWidget(QtWidgets.QLabel("%s %s to:" % ("Moving" if move else "Copying", what)))
         self.dest = history_combo("copy_history", dest)
         lay.addWidget(self.dest)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(QtWidgets.QLabel("Nur Dateien dieses Typs:"))
+        row.addWidget(QtWidgets.QLabel("Only files of this type:"))
         self.mask = QtWidgets.QLineEdit("*")
         row.addWidget(self.mask)
         lay.addLayout(row)
-        self.ask_overwrite = QtWidgets.QCheckBox("Vor dem Überschreiben fragen")
+        self.ask_overwrite = QtWidgets.QCheckBox("Ask before overwriting")
         self.ask_overwrite.setChecked(True)
         lay.addWidget(self.ask_overwrite)
         lay.addWidget(button_box(self))
@@ -73,9 +73,9 @@ class CopyDialog(QtWidgets.QDialog):
 
 # ---------------------------------------------------------------- properties / attributes
 
-PERM_BITS = [("Besitzer", stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR),
-             ("Gruppe", stat.S_IRGRP, stat.S_IWGRP, stat.S_IXGRP),
-             ("Andere", stat.S_IROTH, stat.S_IWOTH, stat.S_IXOTH)]
+PERM_BITS = [("Owner", stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR),
+             ("Group", stat.S_IRGRP, stat.S_IWGRP, stat.S_IXGRP),
+             ("Other", stat.S_IROTH, stat.S_IWOTH, stat.S_IXOTH)]
 
 
 def _uname(uid):
@@ -98,7 +98,7 @@ class AttributesDialog(QtWidgets.QDialog):
     def __init__(self, paths, parent=None):
         super().__init__(parent)
         self.paths = paths
-        self.setWindowTitle("Attribute ändern")
+        self.setWindowTitle("Change attributes")
         lay = QtWidgets.QVBoxLayout(self)
         first = paths[0]
         try:
@@ -108,10 +108,10 @@ class AttributesDialog(QtWidgets.QDialog):
         if len(paths) == 1:
             lay.addWidget(QtWidgets.QLabel("<b>%s</b>" % first.replace("<", "&lt;")))
         else:
-            lay.addWidget(QtWidgets.QLabel("%d Objekte ausgewählt" % len(paths)))
-        gb = QtWidgets.QGroupBox("Berechtigungen")
+            lay.addWidget(QtWidgets.QLabel("%d items selected" % len(paths)))
+        gb = QtWidgets.QGroupBox("Permissions")
         g = QtWidgets.QGridLayout(gb)
-        for c, t in enumerate(["", "Lesen", "Schreiben", "Ausführen"]):
+        for c, t in enumerate(["", "Read", "Write", "Run"]):
             g.addWidget(QtWidgets.QLabel(t), 0, c)
         self.boxes = []
         for r, (label, rb, wb, xb) in enumerate(PERM_BITS, 1):
@@ -131,7 +131,7 @@ class AttributesDialog(QtWidgets.QDialog):
             self.boxes.append((cb, bit))
         self.octal = QtWidgets.QLineEdit()
         self.octal.setMaximumWidth(80)
-        g.addWidget(QtWidgets.QLabel("Oktal:"), r + 1, 0)
+        g.addWidget(QtWidgets.QLabel("Octal:"), r + 1, 0)
         g.addWidget(self.octal, r + 1, 1)
         if st is not None and len(paths) == 1:
             self.octal.setText("%04o" % stat.S_IMODE(st.st_mode))
@@ -140,7 +140,7 @@ class AttributesDialog(QtWidgets.QDialog):
         self.octal.textEdited.connect(self._octal_edited)
         lay.addWidget(gb)
 
-        og = QtWidgets.QGroupBox("Besitzer")
+        og = QtWidgets.QGroupBox("Owner")
         of = QtWidgets.QFormLayout(og)
         self.owner = QtWidgets.QComboBox()
         self.owner.setEditable(True)
@@ -156,25 +156,25 @@ class AttributesDialog(QtWidgets.QDialog):
             self.group.setCurrentText(_gname(st.st_gid))
         self.orig_owner = self.owner.currentText()
         self.orig_group = self.group.currentText()
-        of.addRow("Benutzer:", self.owner)
-        of.addRow("Gruppe:", self.group)
+        of.addRow("User:", self.owner)
+        of.addRow("Group:", self.group)
         lay.addWidget(og)
 
-        tg = QtWidgets.QGroupBox("Datum/Zeit ändern")
+        tg = QtWidgets.QGroupBox("Change date/time")
         tg.setCheckable(True)
         tg.setChecked(False)
         tl = QtWidgets.QHBoxLayout(tg)
         self.dt = QtWidgets.QDateTimeEdit(QtCore.QDateTime.fromSecsSinceEpoch(int(st.st_mtime)) if st
                                           else QtCore.QDateTime.currentDateTime())
         self.dt.setCalendarPopup(True)
-        self.dt.setDisplayFormat("dd.MM.yyyy HH:mm:ss")
-        now = QtWidgets.QPushButton("Jetzt")
+        self.dt.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        now = QtWidgets.QPushButton("Now")
         now.clicked.connect(lambda: self.dt.setDateTime(QtCore.QDateTime.currentDateTime()))
         tl.addWidget(self.dt)
         tl.addWidget(now)
         self.time_group = tg
         lay.addWidget(tg)
-        self.recursive = QtWidgets.QCheckBox("Auch Unterverzeichnisse bearbeiten")
+        self.recursive = QtWidgets.QCheckBox("Also process subfolders")
         self.recursive.setEnabled(any(os.path.isdir(p) and not os.path.islink(p) for p in paths))
         lay.addWidget(self.recursive)
         lay.addWidget(button_box(self))
@@ -257,7 +257,7 @@ class AttributesDialog(QtWidgets.QDialog):
 class PropertiesDialog(QtWidgets.QDialog):
     def __init__(self, path, parent=None, main=None):
         super().__init__(parent)
-        self.setWindowTitle("Eigenschaften – " + os.path.basename(path))
+        self.setWindowTitle("Properties – " + os.path.basename(path))
         self.path = path
         lay = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
@@ -281,22 +281,22 @@ class PropertiesDialog(QtWidgets.QDialog):
             return l
 
         form.addRow("Name:", sel(os.path.basename(path)))
-        form.addRow("Ort:", sel(os.path.dirname(path)))
-        form.addRow("Typ:", sel("%s (%s)" % (mt.comment(), mt.name())))
+        form.addRow("Location:", sel(os.path.dirname(path)))
+        form.addRow("Type:", sel("%s (%s)" % (mt.comment(), mt.name())))
         if stat.S_ISLNK(lst.st_mode):
-            form.addRow("Verweis auf:", sel(os.readlink(path)))
+            form.addRow("Points to:", sel(os.readlink(path)))
         self.size_label = sel("")
         if stat.S_ISDIR(st.st_mode):
-            self.size_label.setText("wird berechnet…")
+            self.size_label.setText("calculating…")
             QtCore.QTimer.singleShot(10, self.calc_size)
         else:
-            self.size_label.setText("%s (%s Bytes)" % (human_size(st.st_size), format_size(st.st_size, "bytes")))
-        form.addRow("Größe:", self.size_label)
-        form.addRow("Geändert:", sel(time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(st.st_mtime))))
-        form.addRow("Zugriff:", sel(time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(st.st_atime))))
-        form.addRow("Status geändert:", sel(time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(st.st_ctime))))
-        form.addRow("Rechte:", sel("%s (%04o)" % (stat.filemode(lst.st_mode), stat.S_IMODE(lst.st_mode))))
-        form.addRow("Besitzer:", sel("%s : %s" % (_uname(st.st_uid), _gname(st.st_gid))))
+            self.size_label.setText("%s (%s bytes)" % (human_size(st.st_size), format_size(st.st_size, "bytes")))
+        form.addRow("Size:", self.size_label)
+        form.addRow("Modified:", sel(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))))
+        form.addRow("Accessed:", sel(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_atime))))
+        form.addRow("Status changed:", sel(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_ctime))))
+        form.addRow("Permissions:", sel("%s (%04o)" % (stat.filemode(lst.st_mode), stat.S_IMODE(lst.st_mode))))
+        form.addRow("Owner:", sel("%s : %s" % (_uname(st.st_uid), _gname(st.st_gid))))
         form.addRow("Inode / Links:", sel("%d / %d" % (st.st_ino, st.st_nlink)))
         free, total = (None, None)
         try:
@@ -306,14 +306,14 @@ class PropertiesDialog(QtWidgets.QDialog):
         except OSError:
             pass
         if free is not None:
-            form.addRow("Datenträger:", sel("%s frei von %s" % (human_size(free), human_size(total))))
+            form.addRow("Volume:", sel("%s free of %s" % (human_size(free), human_size(total))))
         lay.addLayout(form)
         row = QtWidgets.QHBoxLayout()
-        attr = QtWidgets.QPushButton("Attribute ändern…")
+        attr = QtWidgets.QPushButton("Change attributes…")
         attr.clicked.connect(self.change_attrs)
         row.addWidget(attr)
         if main is not None:
-            ow = QtWidgets.QPushButton("Öffnen mit…")
+            ow = QtWidgets.QPushButton("Open with…")
             ow.clicked.connect(lambda: (self.accept(), main.cmd_OpenWith()))
             row.addWidget(ow)
         row.addStretch(1)
@@ -337,7 +337,7 @@ class PropertiesDialog(QtWidgets.QDialog):
                 t0 = time.monotonic()
                 if not self.isVisible():
                     return
-        self.size_label.setText("%s (%s Bytes)\n%d Dateien, %d Verzeichnisse" % (
+        self.size_label.setText("%s (%s bytes)\n%d files, %d folders" % (
             human_size(total), format_size(total, "bytes"), n_files, n_dirs))
 
     def change_attrs(self):
@@ -345,7 +345,7 @@ class PropertiesDialog(QtWidgets.QDialog):
         if qexec(d):
             err = d.apply()
             if err:
-                QtWidgets.QMessageBox.warning(self, "Attribute", "\n".join(err[:20]))
+                QtWidgets.QMessageBox.warning(self, "Attributes", "\n".join(err[:20]))
 
 
 # ---------------------------------------------------------------- pack / unpack
@@ -353,9 +353,9 @@ class PropertiesDialog(QtWidgets.QDialog):
 class PackDialog(QtWidgets.QDialog):
     def __init__(self, what, default_target, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Dateien packen")
+        self.setWindowTitle("Pack files")
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(QtWidgets.QLabel("%s packen in Archiv:" % what))
+        lay.addWidget(QtWidgets.QLabel("Pack %s into archive:" % what))
         self.target = QtWidgets.QLineEdit(default_target)
         lay.addWidget(self.target)
         fg = QtWidgets.QGroupBox("Packer")
@@ -365,7 +365,7 @@ class PackDialog(QtWidgets.QDialog):
             rb = QtWidgets.QRadioButton(f.upper())
             if f == "7z" and not vfs.sevenzip():
                 rb.setEnabled(False)
-                rb.setToolTip("7z nicht installiert (apt install p7zip-full)")
+                rb.setToolTip("7z not installed (apt install p7zip-full)")
             rb.toggled.connect(self._fmt_changed)
             fl.addWidget(rb)
             self.fmt_buttons[f] = rb
@@ -375,14 +375,14 @@ class PackDialog(QtWidgets.QDialog):
         self.level = QtWidgets.QSpinBox()
         self.level.setRange(0, 9)
         self.level.setValue(6)
-        form.addRow("Kompressionsstufe:", self.level)
+        form.addRow("Compression level:", self.level)
         self.password = QtWidgets.QLineEdit()
         self.password.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         self.password.setEnabled(False)
-        form.addRow("Passwort (nur 7z):", self.password)
+        form.addRow("Password (7z only):", self.password)
         lay.addLayout(form)
-        self.move = QtWidgets.QCheckBox("Dateien nach dem Packen löschen (verschieben)")
-        self.each = QtWidgets.QCheckBox("Jede Datei in ein eigenes Archiv packen")
+        self.move = QtWidgets.QCheckBox("Delete files after packing (move)")
+        self.each = QtWidgets.QCheckBox("Pack each file into its own archive")
         lay.addWidget(self.move)
         lay.addWidget(self.each)
         lay.addWidget(button_box(self))
@@ -410,17 +410,17 @@ class PackDialog(QtWidgets.QDialog):
 class UnpackDialog(QtWidgets.QDialog):
     def __init__(self, what, dest, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Dateien entpacken")
+        self.setWindowTitle("Unpack files")
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(QtWidgets.QLabel("%s entpacken nach:" % what))
+        lay.addWidget(QtWidgets.QLabel("Unpack %s to:" % what))
         self.dest = QtWidgets.QLineEdit(dest)
         lay.addWidget(self.dest)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(QtWidgets.QLabel("Nur Dateien dieses Typs:"))
+        row.addWidget(QtWidgets.QLabel("Only files of this type:"))
         self.mask = QtWidgets.QLineEdit("*")
         row.addWidget(self.mask)
         lay.addLayout(row)
-        self.separate = QtWidgets.QCheckBox("Jedes Archiv in ein eigenes Unterverzeichnis (Name des Archivs)")
+        self.separate = QtWidgets.QCheckBox("Each archive into its own subfolder (archive name)")
         lay.addWidget(self.separate)
         lay.addWidget(button_box(self))
 
@@ -459,9 +459,9 @@ class ChecksumCreateDialog(QtWidgets.QDialog):
         super().__init__(parent)
         self.files = files
         self.base = base
-        self.setWindowTitle("Prüfsummen erzeugen (CRC32, MD5, SHA)")
+        self.setWindowTitle("Create checksums (CRC32, MD5, SHA)")
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(QtWidgets.QLabel("%d Datei(en)" % len(files)))
+        lay.addWidget(QtWidgets.QLabel("%d file(s)" % len(files)))
         fl = QtWidgets.QHBoxLayout()
         self.algo = {}
         for a in HASHES:
@@ -470,21 +470,21 @@ class ChecksumCreateDialog(QtWidgets.QDialog):
             self.algo[a] = rb
         self.algo["sha256"].setChecked(True)
         lay.addLayout(fl)
-        self.single = QtWidgets.QCheckBox("Eine Prüfsummendatei für alle Dateien")
+        self.single = QtWidgets.QCheckBox("One checksum file for all files")
         self.single.setChecked(True)
         lay.addWidget(self.single)
         self.name = QtWidgets.QLineEdit(os.path.join(base, (os.path.basename(files[0]) if len(files) == 1 else
                                                            os.path.basename(base.rstrip("/")) or "checksums")))
-        lay.addWidget(QtWidgets.QLabel("Dateiname (ohne Endung):"))
+        lay.addWidget(QtWidgets.QLabel("File name (without extension):"))
         lay.addWidget(self.name)
         self.output = QtWidgets.QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
         lay.addWidget(self.output)
         row = QtWidgets.QHBoxLayout()
-        self.go = QtWidgets.QPushButton("Erzeugen")
+        self.go = QtWidgets.QPushButton("Create")
         self.go.clicked.connect(self.run)
-        close = QtWidgets.QPushButton("Schließen")
+        close = QtWidgets.QPushButton("Close")
         close.clicked.connect(self.accept)
         row.addStretch(1)
         row.addWidget(self.go)
@@ -504,7 +504,7 @@ class ChecksumCreateDialog(QtWidgets.QDialog):
             try:
                 h = file_hash(f, algo, tick)
             except OSError as ex:
-                self.output.appendPlainText("FEHLER %s: %s" % (f, ex))
+                self.output.appendPlainText("ERROR %s: %s" % (f, ex))
                 continue
             rel = os.path.relpath(f, self.base)
             line = ("%s %s" % (rel, h)) if algo == "crc32" else ("%s *%s" % (h, rel))
@@ -518,9 +518,9 @@ class ChecksumCreateDialog(QtWidgets.QDialog):
                 for f, l in lines:
                     with open(f + "." + ext, "w", encoding="utf-8") as fh:
                         fh.write(l.replace(os.path.relpath(f, self.base), os.path.basename(f)) + "\n")
-            self.output.appendPlainText("\nFertig.")
+            self.output.appendPlainText("\nDone.")
         except OSError as ex:
-            self.output.appendPlainText("FEHLER beim Schreiben: %s" % ex)
+            self.output.appendPlainText("ERROR while writing: %s" % ex)
         self.go.setEnabled(True)
 
 
@@ -529,11 +529,11 @@ def verify_checksum_file(path, parent):
     algo = {"md5": "md5", "sha1": "sha1", "sha": "sha1", "sha256": "sha256", "sha512": "sha512",
             "sfv": "crc32"}.get(ext)
     if algo is None:
-        QtWidgets.QMessageBox.information(parent, "Prüfsummen", "Unbekannter Prüfsummen-Dateityp.")
+        QtWidgets.QMessageBox.information(parent, "Checksums", "Unknown checksum file type.")
         return
     base = os.path.dirname(path)
     dlg = QtWidgets.QDialog(parent)
-    dlg.setWindowTitle("Prüfsummen verifizieren – " + os.path.basename(path))
+    dlg.setWindowTitle("Verify checksums – " + os.path.basename(path))
     lay = QtWidgets.QVBoxLayout(dlg)
     out = QtWidgets.QPlainTextEdit()
     out.setReadOnly(True)
@@ -557,48 +557,48 @@ def verify_checksum_file(path, parent):
         fp = os.path.join(base, name)
         QtWidgets.QApplication.processEvents()
         if not os.path.isfile(fp):
-            out.appendPlainText("FEHLT   %s" % name)
+            out.appendPlainText("MISSING %s" % name)
             missing += 1
             continue
         try:
             actual = file_hash(fp, algo, QtWidgets.QApplication.processEvents)
         except OSError as ex:
-            out.appendPlainText("FEHLER  %s: %s" % (name, ex))
+            out.appendPlainText("ERROR   %s: %s" % (name, ex))
             bad += 1
             continue
         if actual.lower() == h.lower():
             out.appendPlainText("OK      %s" % name)
             ok += 1
         else:
-            out.appendPlainText("FALSCH  %s" % name)
+            out.appendPlainText("WRONG   %s" % name)
             bad += 1
-    out.appendPlainText("\n%d OK, %d fehlerhaft, %d fehlen" % (ok, bad, missing))
+    out.appendPlainText("\n%d OK, %d bad, %d missing" % (ok, bad, missing))
     qexec(dlg)
 
 
 # ---------------------------------------------------------------- split / combine
 
 class SplitDialog(QtWidgets.QDialog):
-    SIZES = [("1,44 MB (Diskette)", 1457664), ("10 MB", 10 * 2 ** 20), ("100 MB", 100 * 2 ** 20),
+    SIZES = [("1.44 MB (floppy)", 1457664), ("10 MB", 10 * 2 ** 20), ("100 MB", 100 * 2 ** 20),
              ("650 MB (CD)", 650 * 2 ** 20), ("700 MB (CD)", 700 * 2 ** 20), ("1 GB", 2 ** 30),
-             ("4095 MB (FAT32)", 4095 * 2 ** 20), ("4,7 GB (DVD)", 4700 * 10 ** 6)]
+             ("4095 MB (FAT32)", 4095 * 2 ** 20), ("4.7 GB (DVD)", 4700 * 10 ** 6)]
 
     def __init__(self, path, dest, parent=None):
         super().__init__(parent)
         self.path = path
-        self.setWindowTitle("Datei aufteilen")
+        self.setWindowTitle("Split file")
         lay = QtWidgets.QFormLayout(self)
-        lay.addRow(QtWidgets.QLabel("Datei aufteilen: <b>%s</b> (%s)" % (
+        lay.addRow(QtWidgets.QLabel("Split file: <b>%s</b> (%s)" % (
             os.path.basename(path), human_size(os.path.getsize(path)))))
         self.dest = QtWidgets.QLineEdit(dest)
-        lay.addRow("Ziel:", self.dest)
+        lay.addRow("Target:", self.dest)
         self.size = QtWidgets.QComboBox()
         self.size.setEditable(True)
         for label, _n in self.SIZES:
             self.size.addItem(label)
         self.size.setCurrentIndex(2)
-        lay.addRow("Teilgröße (oder Bytes / z.B. 25M):", self.size)
-        self.crc = QtWidgets.QCheckBox("CRC32-Datei für das Zusammenfügen anlegen")
+        lay.addRow("Part size (or bytes / e.g. 25M):", self.size)
+        self.crc = QtWidgets.QCheckBox("Create CRC32 file for combining")
         self.crc.setChecked(True)
         lay.addRow(self.crc)
         lay.addRow(button_box(self))
@@ -626,7 +626,7 @@ def split_file(path, dest_dir, part_size, write_crc, parent):
     if part_size <= 0:
         return
     n_parts = (total + part_size - 1) // part_size
-    prog = QtWidgets.QProgressDialog("Teile Datei…", "Abbrechen", 0, max(1, n_parts), parent)
+    prog = QtWidgets.QProgressDialog("Splitting file…", "Cancel", 0, max(1, n_parts), parent)
     prog.setWindowModality(Qt.WindowModality.WindowModal)
     base = os.path.join(dest_dir, os.path.basename(path))
     crc = 0
@@ -660,7 +660,7 @@ def combine_files(first, dest_dir, parent):
         parts.append("%s.%03d" % (stem, i))
         i += 1
     if not parts:
-        QtWidgets.QMessageBox.warning(parent, "Zusammenfügen", "Keine Teildateien (*.001, *.002…) gefunden.")
+        QtWidgets.QMessageBox.warning(parent, "Combine", "No part files (*.001, *.002…) found.")
         return None
     out_name = os.path.basename(stem)
     expected = None
@@ -672,17 +672,17 @@ def combine_files(first, dest_dir, parent):
                     out_name = v
                 elif k == "crc32":
                     expected = v.upper()
-    target, ok = QtWidgets.QInputDialog.getText(parent, "Dateien zusammenfügen",
-                                                "%d Teile zusammenfügen nach:" % len(parts),
+    target, ok = QtWidgets.QInputDialog.getText(parent, "Combine files",
+                                                "Combine %d parts into:" % len(parts),
                                                 text=os.path.join(dest_dir, out_name))
     if not ok or not target:
         return None
-    if os.path.exists(target) and QtWidgets.QMessageBox.question(parent, "Zusammenfügen",
-                                                                 "%s existiert. Überschreiben?" % target) \
+    if os.path.exists(target) and QtWidgets.QMessageBox.question(parent, "Combine",
+                                                                 "%s exists. Overwrite?" % target) \
             != QtWidgets.QMessageBox.StandardButton.Yes:
         return None
     crc = 0
-    prog = QtWidgets.QProgressDialog("Füge zusammen…", "Abbrechen", 0, len(parts), parent)
+    prog = QtWidgets.QProgressDialog("Combining…", "Cancel", 0, len(parts), parent)
     prog.setWindowModality(Qt.WindowModality.WindowModal)
     with open(target, "wb") as fo:
         for n, p in enumerate(parts):
@@ -699,9 +699,9 @@ def combine_files(first, dest_dir, parent):
                     QtWidgets.QApplication.processEvents()
     prog.setValue(len(parts))
     if expected and expected != "%08X" % (crc & 0xFFFFFFFF):
-        QtWidgets.QMessageBox.warning(parent, "Zusammenfügen", "CRC-Fehler! Die Datei ist beschädigt.")
+        QtWidgets.QMessageBox.warning(parent, "Combine", "CRC error! The file is corrupt.")
     elif expected:
-        QtWidgets.QMessageBox.information(parent, "Zusammenfügen", "Fertig – CRC korrekt.")
+        QtWidgets.QMessageBox.information(parent, "Combine", "Done – CRC correct.")
     return target
 
 
@@ -710,20 +710,20 @@ def combine_files(first, dest_dir, parent):
 class HotlistDialog(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Verzeichnis-Hotlist konfigurieren")
+        self.setWindowTitle("Configure folder hotlist")
         lay = QtWidgets.QHBoxLayout(self)
         self.table = QtWidgets.QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Titel", "Pfad"])
+        self.table.setHorizontalHeaderLabels(["Title", "Path"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         for item in config.get("hotlist", []):
             self._add(item.get("title", ""), item.get("path", ""))
         lay.addWidget(self.table, 1)
         col = QtWidgets.QVBoxLayout()
-        for text, fn in [("Hinzufügen", lambda: self._add("Neu", os.getcwd())),
-                         ("Trennlinie", lambda: self._add("-", "")),
-                         ("Entfernen", self._remove), ("Nach oben", lambda: self._move(-1)),
-                         ("Nach unten", lambda: self._move(1))]:
+        for text, fn in [("Add", lambda: self._add("New", os.getcwd())),
+                         ("Separator", lambda: self._add("-", "")),
+                         ("Remove", self._remove), ("Up", lambda: self._move(-1)),
+                         ("Down", lambda: self._move(1))]:
             b = QtWidgets.QPushButton(text)
             b.clicked.connect(fn)
             col.addWidget(b)
@@ -768,7 +768,7 @@ class HotlistDialog(QtWidgets.QDialog):
 class SettingsDialog(QtWidgets.QDialog):
     def __init__(self, commands, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Einstellungen")
+        self.setWindowTitle("Settings")
         self.commands = commands
         lay = QtWidgets.QVBoxLayout(self)
         tabs = QtWidgets.QTabWidget()
@@ -778,55 +778,55 @@ class SettingsDialog(QtWidgets.QDialog):
         w = QtWidgets.QWidget()
         f = QtWidgets.QFormLayout(w)
         self.cb = {}
-        for key, label in [("show_hidden", "Versteckte Dateien anzeigen (Ctrl+H)"),
-                           ("dirs_first", "Verzeichnisse immer zuerst"),
-                           ("show_icons", "Symbole anzeigen"),
-                           ("show_buttonbar", "Buttonleiste anzeigen"),
-                           ("show_drivebar", "Laufwerksleiste anzeigen"),
-                           ("show_cmdline", "Kommandozeile anzeigen"),
-                           ("show_fkeys", "Funktionstastenleiste anzeigen"),
-                           ("show_drivebuttons", "Laufwerksbuttons (c: d: …) anzeigen"),
-                           ("show_tabs_always", "Tab-Leiste immer anzeigen (auch bei einem Tab)"),
-                           ("show_dotdot", "Eintrag „..“ anzeigen"),
-                           ("alt_rows", "Zeilen abwechselnd einfärben"),
-                           ("natural_sort", "Natürliche Sortierung (Datei2 vor Datei10)"),
-                           ("case_sensitive_sort", "Groß-/Kleinschreibung beim Sortieren beachten"),
-                           ("col_ext", "Spalte „Erw.“ anzeigen"), ("col_size", "Spalte „Größe“ anzeigen"),
-                           ("col_date", "Spalte „Datum“ anzeigen"), ("col_attr", "Spalte „Attr.“ anzeigen")]:
+        for key, label in [("show_hidden", "Show hidden files (Ctrl+H)"),
+                           ("dirs_first", "Folders always first"),
+                           ("show_icons", "Show icons"),
+                           ("show_buttonbar", "Show button bar"),
+                           ("show_drivebar", "Show drive bar"),
+                           ("show_cmdline", "Show command line"),
+                           ("show_fkeys", "Show function key bar"),
+                           ("show_drivebuttons", "Show drive buttons (c: d: …)"),
+                           ("show_tabs_always", "Always show tab bar (even with one tab)"),
+                           ("show_dotdot", "Show “..” entry"),
+                           ("alt_rows", "Alternate row colors"),
+                           ("natural_sort", "Natural sorting (file2 before file10)"),
+                           ("case_sensitive_sort", "Case-sensitive sorting"),
+                           ("col_ext", "Show “Ext.” column"), ("col_size", "Show “Size” column"),
+                           ("col_date", "Show “Date” column"), ("col_attr", "Show “Attr.” column")]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(bool(config.get(key)))
             self.cb[key] = c
             f.addRow(c)
         self.theme = QtWidgets.QComboBox()
         self.theme_vals = ["system", "light", "dark"]
-        self.theme.addItems(["System", "Hell", "Dunkel"])
+        self.theme.addItems(["System", "Light", "Dark"])
         self.theme.setCurrentIndex(self.theme_vals.index(config.get("theme", "system"))
                                    if config.get("theme") in self.theme_vals else 0)
-        f.addRow("Farbschema:", self.theme)
+        f.addRow("Color scheme:", self.theme)
         self.size_fmt = QtWidgets.QComboBox()
-        self.size_fmt.addItems(["Bytes (1.234.567)", "Dynamisch (1,2 M)"])
+        self.size_fmt.addItems(["Bytes (1,234,567)", "Dynamic (1.2 M)"])
         self.size_fmt.setCurrentIndex(0 if config.get("size_format") == "bytes" else 1)
-        f.addRow("Dateigröße:", self.size_fmt)
+        f.addRow("File size:", self.size_fmt)
         self.date_fmt = QtWidgets.QLineEdit(config.get("date_format"))
-        f.addRow("Datumsformat (Qt):", self.date_fmt)
+        f.addRow("Date format (Qt):", self.date_fmt)
         self.font_btn = QtWidgets.QPushButton(self._font_text())
         self.font_btn.clicked.connect(self._pick_font)
-        f.addRow("Schrift der Dateilisten:", self.font_btn)
-        tabs.addTab(w, "Darstellung")
+        f.addRow("File list font:", self.font_btn)
+        tabs.addTab(w, "Appearance")
 
         # operation
         w = QtWidgets.QWidget()
         f = QtWidgets.QFormLayout(w)
-        for key, label in [("confirm_delete", "Löschen bestätigen"),
-                           ("use_trash", "In den Papierkorb löschen (F8/Entf); Shift+Entf löscht endgültig"),
-                           ("confirm_drop", "Drag & Drop bestätigen"),
-                           ("confirm_exit", "Beenden bestätigen"),
-                           ("dblclick_up", "Doppelklick auf freie Fläche = übergeordnetes Verzeichnis")]:
+        for key, label in [("confirm_delete", "Confirm delete"),
+                           ("use_trash", "Delete to trash (F8/Del); Shift+Del deletes permanently"),
+                           ("confirm_drop", "Confirm drag & drop"),
+                           ("confirm_exit", "Confirm exit"),
+                           ("dblclick_up", "Double-click on empty space = parent folder")]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(bool(config.get(key)))
             self.cb[key] = c
             f.addRow(c)
-        tabs.addTab(w, "Bedienung")
+        tabs.addTab(w, "Operation")
 
         # quick search (TC: Konfiguration > Schnellsuche)
         w = QtWidgets.QWidget()
@@ -834,61 +834,57 @@ class SettingsDialog(QtWidgets.QDialog):
         from .panel import qs_mode
         self.qs_vals = ["ctrlalt", "alt", "letters", "letters_dialog", "off"]
         self.qs = QtWidgets.QComboBox()
-        self.qs.addItems(["Strg+Alt+Buchstaben (TC-Standard)", "Alt+Buchstaben", "Nur Buchstaben",
-                          "Buchstaben mit Suchen-Dialog", "Deaktiviert (Buchstaben → Kommandozeile)"])
+        self.qs.addItems(["Ctrl+Alt+letters (TC default)", "Alt+letters", "Letters only",
+                          "Letters with search dialog", "Disabled (letters → command line)"])
         self.qs.setCurrentIndex(self.qs_vals.index(qs_mode()))
-        f.addRow("Schnellsuche starten mit:", self.qs)
-        for key, label in [("qs_show_dialog", "Suchdialog auch bei Strg+Alt / Alt anzeigen "
-                                              "(sonst unsichtbar, Anzeige in der Statuszeile)"),
-                           ("qs_match_begin", "Anfang: Name muss mit der Eingabe beginnen (sonst * davor)"),
-                           ("qs_match_end", "Ende: Name muss mit der Eingabe enden (sonst * danach)"),
-                           ("qs_filter", "Filter: nur passende Dateien anzeigen (immer, nicht nur mit Strg+S)")]:
+        f.addRow("Start quick search with:", self.qs)
+        for key, label in [("qs_show_dialog", "Show search dialog for Ctrl+Alt / Alt too (otherwise hidden, shown in the status bar)"),
+                           ("qs_match_begin", "Beginning: name must start with the input (otherwise * before it)"),
+                           ("qs_match_end", "End: name must end with the input (otherwise * after it)"),
+                           ("qs_filter", "Filter: show only matching files (always, not only with Ctrl+S)")]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(bool(config.get(key, key == "qs_match_begin")))
             self.cb[key] = c
             f.addRow(c)
         self.qs_kind = QtWidgets.QComboBox()
         self.qs_kind_vals = ["both", "files", "dirs"]
-        self.qs_kind.addItems(["Dateien und Verzeichnisse", "Nur Dateien", "Nur Verzeichnisse"])
+        self.qs_kind.addItems(["Files and folders", "Files only", "Folders only"])
         self.qs_kind.setCurrentIndex(self.qs_kind_vals.index(config.get("qs_kind", "both"))
                                      if config.get("qs_kind") in self.qs_kind_vals else 0)
-        f.addRow("Suchen in:", self.qs_kind)
-        hint = QtWidgets.QLabel("Platzhalter: * beliebig viele Zeichen, ? genau ein Zeichen. Erneutes Tippen des "
-                                "letzten Buchstabens oder ↑/↓ springt zum nächsten Treffer. Strg+S öffnet die "
-                                "Schnellsuche mit Filter, Esc hebt den Filter auf.")
+        f.addRow("Search in:", self.qs_kind)
+        hint = QtWidgets.QLabel("Wildcards: * any number of characters, ? exactly one character. Typing the last letter again or ↑/↓ jumps to the next match. Ctrl+S opens quick search with filter, Esc clears the filter.")
         hint.setWordWrap(True)
         f.addRow(hint)
-        tabs.addTab(w, "Schnellsuche")
+        tabs.addTab(w, "Quick search")
 
         # selection
         w = QtWidgets.QWidget()
         f = QtWidgets.QFormLayout(w)
-        for key, label in [("select_all_dirs", "Strg+A / Strg+Num+ markiert auch Verzeichnisse"),
-                           ("select_group_dirs", "Num+ / Num− / Num* gelten auch für Verzeichnisse"),
-                           ("plusminus_main", "+ − * der Haupttastatur wie Ziffernblock verwenden "
-                                              "(wenn Kommandozeile leer)"),
-                           ("mark_with_right_mouse", "Rechte Maustaste markiert (statt Kontextmenü)"),
-                           ("space_moves_down", "Leertaste bewegt Cursor nach unten")]:
+        for key, label in [("select_all_dirs", "Ctrl+A / Ctrl+Num+ also marks folders"),
+                           ("select_group_dirs", "Num+ / Num− / Num* also apply to folders"),
+                           ("plusminus_main", "Use + − * of the main keyboard like the numpad (when the command line is empty)"),
+                           ("mark_with_right_mouse", "Right mouse button marks (instead of context menu)"),
+                           ("space_moves_down", "Space moves cursor down")]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(bool(config.get(key)))
             self.cb[key] = c
             f.addRow(c)
-        tabs.addTab(w, "Markieren")
+        tabs.addTab(w, "Mark")
 
         # programs
         w = QtWidgets.QWidget()
         f = QtWidgets.QFormLayout(w)
         self.editor = QtWidgets.QLineEdit(config.get("editor"))
         self.viewer = QtWidgets.QLineEdit(config.get("viewer"))
-        self.viewer.setPlaceholderText("leer = interner Lister")
+        self.viewer.setPlaceholderText("empty = internal Lister")
         self.terminal = QtWidgets.QLineEdit(config.get("terminal"))
-        f.addRow("Editor (F4), %s = Datei:", self.editor)
-        f.addRow("Externer Betrachter (F3):", self.viewer)
+        f.addRow("Editor (F4), %s = file:", self.editor)
+        f.addRow("External viewer (F3):", self.viewer)
         f.addRow("Terminal:", self.terminal)
-        for key, label in [("use_internal_editor", "Internen Editor für F4 verwenden (sonst obiges Programm)"),
-                           ("editor_wrap", "Editor: Zeilenumbruch"),
-                           ("editor_line_numbers", "Editor: Zeilennummern"),
-                           ("lister_wrap", "Lister: Zeilenumbruch")]:
+        for key, label in [("use_internal_editor", "Use internal editor for F4 (otherwise the program above)"),
+                           ("editor_wrap", "Editor: word wrap"),
+                           ("editor_line_numbers", "Editor: line numbers"),
+                           ("lister_wrap", "Lister: word wrap")]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(bool(config.get(key)))
             self.cb[key] = c
@@ -896,31 +892,31 @@ class SettingsDialog(QtWidgets.QDialog):
         self.tab_width = QtWidgets.QSpinBox()
         self.tab_width.setRange(1, 16)
         self.tab_width.setValue(int(config.get("editor_tab_width", 4)))
-        f.addRow("Editor: Tabulatorbreite:", self.tab_width)
+        f.addRow("Editor: tab width:", self.tab_width)
         self.ed_font = QtWidgets.QSpinBox()
         self.ed_font.setRange(0, 48)
-        self.ed_font.setSpecialValueText("Standard")
+        self.ed_font.setSpecialValueText("Default")
         self.ed_font.setValue(int(config.get("editor_font_size") or 0))
-        f.addRow("Editor/Lister: Schriftgröße:", self.ed_font)
-        tabs.addTab(w, "Programme")
+        f.addRow("Editor/Lister: font size:", self.ed_font)
+        tabs.addTab(w, "Programs")
 
         # colors
         w = QtWidgets.QWidget()
         f = QtWidgets.QFormLayout(w)
         self.colors = {}
-        for key, label in [("color_mark", "Markierte Dateien"), ("color_text", "Text"), ("color_bg", "Hintergrund"),
-                           ("color_cursor", "Cursor (Auswahlbalken)"), ("color_cursor_text", "Cursor-Text")]:
+        for key, label in [("color_mark", "Marked files"), ("color_text", "Text"), ("color_bg", "Background"),
+                           ("color_cursor", "Cursor (selection bar)"), ("color_cursor_text", "Cursor text")]:
             b = QtWidgets.QPushButton()
             self.colors[key] = config.get(key) or ""
             self._color_btn(b, key)
             b.clicked.connect(lambda _c=False, k=key, bt=b: self._pick_color(k, bt))
-            r = QtWidgets.QPushButton("Standard")
+            r = QtWidgets.QPushButton("Default")
             r.clicked.connect(lambda _c=False, k=key, bt=b: (self.colors.__setitem__(k, ""), self._color_btn(bt, k)))
             row = QtWidgets.QHBoxLayout()
             row.addWidget(b, 1)
             row.addWidget(r)
             f.addRow(label + ":", row)
-        tabs.addTab(w, "Farben")
+        tabs.addTab(w, "Colors")
 
         # start
         w = QtWidgets.QWidget()
@@ -928,18 +924,17 @@ class SettingsDialog(QtWidgets.QDialog):
         self.start_left = QtWidgets.QLineEdit(config.get("start_left", ""))
         self.start_right = QtWidgets.QLineEdit(config.get("start_right", ""))
         for e in (self.start_left, self.start_right):
-            e.setPlaceholderText("leer = zuletzt benutztes Verzeichnis")
-        f.addRow("Startverzeichnis links:", self.start_left)
-        f.addRow("Startverzeichnis rechts:", self.start_right)
+            e.setPlaceholderText("empty = last used folder")
+        f.addRow("Start folder left:", self.start_left)
+        f.addRow("Start folder right:", self.start_right)
         tabs.addTab(w, "Start")
 
         # drives
         w = QtWidgets.QWidget()
         dl = QtWidgets.QVBoxLayout(w)
-        dl.addWidget(QtWidgets.QLabel("Laufwerksbuchstaben zuordnen (Buchstabe ändern per Doppelklick). "
-                                      "„c:“ oder „d:\\ordner“ funktioniert in Pfadzeile und Kommandozeile."))
+        dl.addWidget(QtWidgets.QLabel("Assign drive letters (double-click to change a letter). “c:” or “d:\\folder” works in the path bar and command line."))
         self.drives = QtWidgets.QTableWidget(0, 3)
-        self.drives.setHorizontalHeaderLabels(["Buchstabe", "Einhängepunkt", "Name"])
+        self.drives.setHorizontalHeaderLabels(["Letter", "Mount point", "Name"])
         self.drives.horizontalHeader().setStretchLastSection(True)
         self.drives.verticalHeader().hide()
         from .utils import drive_letters
@@ -953,7 +948,7 @@ class SettingsDialog(QtWidgets.QDialog):
                 self.drives.setItem(r, c, it)
         self.drives.resizeColumnsToContents()
         dl.addWidget(self.drives)
-        tabs.addTab(w, "Laufwerke")
+        tabs.addTab(w, "Drives")
 
         # buttonbar
         w = QtWidgets.QWidget()
@@ -964,30 +959,30 @@ class SettingsDialog(QtWidgets.QDialog):
         bl.addWidget(self.btn_list, 1)
         col = QtWidgets.QVBoxLayout()
         self.cmd_combo = QtWidgets.QComboBox()
-        self.cmd_combo.addItem("--- Trennlinie ---", "-")
+        self.cmd_combo.addItem("--- Separator ---", "-")
         for name in sorted(commands):
             self.cmd_combo.addItem("%s – %s" % (name, commands[name][0]), name)
         col.addWidget(self.cmd_combo)
         self.ext_cmd = QtWidgets.QLineEdit()
-        self.ext_cmd.setPlaceholderText("oder externer Befehl, z.B. gimp %s")
+        self.ext_cmd.setPlaceholderText("or external command, e.g. gimp %s")
         col.addWidget(self.ext_cmd)
-        for text, fn in [("Hinzufügen", self._btn_add), ("Symbol ändern…", self._btn_icon),
-                         ("Entfernen", self._btn_remove),
-                         ("Nach oben", lambda: self._btn_move(-1)), ("Nach unten", lambda: self._btn_move(1)),
-                         ("Standard wiederherstellen", self._btn_reset)]:
+        for text, fn in [("Add", self._btn_add), ("Change icon…", self._btn_icon),
+                         ("Remove", self._btn_remove),
+                         ("Up", lambda: self._btn_move(-1)), ("Down", lambda: self._btn_move(1)),
+                         ("Restore defaults", self._btn_reset)]:
             b = QtWidgets.QPushButton(text)
             b.clicked.connect(fn)
             col.addWidget(b)
         col.addStretch(1)
         bl.addLayout(col)
-        tabs.addTab(w, "Buttonleiste")
+        tabs.addTab(w, "Button bar")
 
         # hotkeys
         w = QtWidgets.QWidget()
         hl = QtWidgets.QVBoxLayout(w)
-        hl.addWidget(QtWidgets.QLabel("Eigene Tastenkürzel (Doppelklick auf Taste zum Ändern, leer = Standard):"))
+        hl.addWidget(QtWidgets.QLabel("Custom shortcuts (double-click a key to change, empty = default):"))
         self.hk = QtWidgets.QTableWidget(0, 3)
-        self.hk.setHorizontalHeaderLabels(["Befehl", "Beschreibung", "Taste"])
+        self.hk.setHorizontalHeaderLabels(["Command", "Description", "Key"])
         self.hk.horizontalHeader().setStretchLastSection(True)
         user = config.get("user_hotkeys", {})
         for name in sorted(commands):
@@ -1002,7 +997,7 @@ class SettingsDialog(QtWidgets.QDialog):
             self.hk.setItem(r, 2, QtWidgets.QTableWidgetItem(user.get(name, commands[name][1] or "")))
         self.hk.resizeColumnsToContents()
         hl.addWidget(self.hk)
-        tabs.addTab(w, "Tastenkürzel")
+        tabs.addTab(w, "Shortcuts")
 
         lay.addWidget(button_box(self))
         self.resize(760, 520)
@@ -1010,19 +1005,19 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _color_btn(self, b, key):
         c = self.colors.get(key)
-        b.setText(c or "(Standard)")
+        b.setText(c or "(default)")
         b.setStyleSheet("background:%s;color:%s" % (c, "#000" if QtGui.QColor(c).lightness() > 128 else "#fff")
                         if c else "")
 
     def _pick_color(self, key, b):
         start = QtGui.QColor(self.colors.get(key) or "#ffffff")
-        c = QtWidgets.QColorDialog.getColor(start, self, "Farbe wählen")
+        c = QtWidgets.QColorDialog.getColor(start, self, "Choose color")
         if c.isValid():
             self.colors[key] = c.name()
             self._color_btn(b, key)
 
     def _font_text(self):
-        fam = config.get("font_family") or "Systemschrift"
+        fam = config.get("font_family") or "System font"
         sz = config.get("font_size") or ""
         return "%s %s" % (fam, sz)
 
@@ -1098,7 +1093,7 @@ class SettingsDialog(QtWidgets.QDialog):
         for k, c in self.cb.items():
             config[k] = c.isChecked()
         config["size_format"] = "bytes" if self.size_fmt.currentIndex() == 0 else "dynamic"
-        config["date_format"] = self.date_fmt.text().strip() or "dd.MM.yyyy HH:mm"
+        config["date_format"] = self.date_fmt.text().strip() or "yyyy-MM-dd HH:mm"
         config["quicksearch_mode"] = self.qs_vals[self.qs.currentIndex()]
         config["qs_mode_v2"] = True
         config["qs_kind"] = self.qs_kind_vals[self.qs_kind.currentIndex()]
@@ -1145,15 +1140,15 @@ class SettingsDialog(QtWidgets.QDialog):
 class LinkDialog(QtWidgets.QDialog):
     def __init__(self, target, link_path, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Verknüpfung erstellen")
+        self.setWindowTitle("Create link")
         f = QtWidgets.QFormLayout(self)
         self.target = QtWidgets.QLineEdit(target)
         self.link = QtWidgets.QLineEdit(link_path)
-        f.addRow("Ziel der Verknüpfung:", self.target)
-        f.addRow("Name der Verknüpfung:", self.link)
+        f.addRow("Link target:", self.target)
+        f.addRow("Link name:", self.link)
         self.kind = QtWidgets.QComboBox()
-        self.kind.addItems(["Symbolischer Link (absolut)", "Symbolischer Link (relativ)", "Harter Link"])
-        f.addRow("Art:", self.kind)
+        self.kind.addItems(["Symbolic link (absolute)", "Symbolic link (relative)", "Hard link"])
+        f.addRow("Kind:", self.kind)
         f.addRow(button_box(self))
         self.resize(560, 10)
 

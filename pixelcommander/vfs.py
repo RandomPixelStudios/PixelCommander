@@ -147,7 +147,7 @@ class ArchiveFS:
         self.archive = archive
         self.backend = archive_backend(archive)
         if not self.backend:
-            raise ArchiveError("Archivformat wird nicht unterstützt (für 7z/rar bitte p7zip-full / 7zip installieren)")
+            raise ArchiveError("Archive format not supported (for 7z/rar please install p7zip-full / 7zip)")
         self.tree = {"": {}}  # dir -> {name: Entry}
         self._load()
 
@@ -206,7 +206,7 @@ class ArchiveFS:
         out = subprocess.run([sevenzip(), "l", "-slt", "-ba", "--", self.archive], capture_output=True,
                              text=True, errors="replace")
         if out.returncode != 0 and not out.stdout:
-            raise ArchiveError(out.stderr.strip() or "7z Fehler")
+            raise ArchiveError(out.stderr.strip() or "7z error")
         rec = {}
         for line in out.stdout.splitlines() + [""]:
             if not line.strip():
@@ -307,7 +307,7 @@ class ArchiveFS:
                 r = r[len(base) + 1:]
             out = os.path.normpath(os.path.join(dest, r))
             if not (out == dest or out.startswith(os.path.normpath(dest) + os.sep)):
-                raise ArchiveError("Unsicherer Pfad im Archiv: " + name)
+                raise ArchiveError("Unsafe path in archive: " + name)
             return out
 
         if self.backend == "zip":
@@ -429,7 +429,7 @@ class ResultFS:
     writable = False
     counter = 0
 
-    def __init__(self, paths, base, title="Suchergebnisse"):
+    def __init__(self, paths, base, title="Search results"):
         ResultFS.counter += 1
         self.id = ResultFS.counter
         self.paths = list(paths)

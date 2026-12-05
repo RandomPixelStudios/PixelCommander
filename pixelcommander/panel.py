@@ -328,29 +328,29 @@ class QuickSearch(QtWidgets.QWidget):
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(2, 1, 2, 1)
         lay.setSpacing(2)
-        self.label = QtWidgets.QLabel("Suche:")
+        self.label = QtWidgets.QLabel("Search:")
         self.edit = QuickSearchEdit(self)
         self.filter_btn = QtWidgets.QToolButton()
         self.filter_btn.setText("Filter")
         self.filter_btn.setCheckable(True)
-        self.filter_btn.setToolTip("Nur passende Dateien anzeigen (Ctrl+S)")
+        self.filter_btn.setToolTip("Show only matching files (Ctrl+S)")
         self.filter_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.filter_btn.toggled.connect(self._filter_toggled)
         self.opt_btn = QtWidgets.QToolButton()
         self.opt_btn.setText("▾")
-        self.opt_btn.setToolTip("Optionen der Schnellsuche")
+        self.opt_btn.setToolTip("Quick search options")
         self.opt_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.opt_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QtWidgets.QMenu(self)
-        self.act_begin = menu.addAction("Anfang (Name beginnt mit Eingabe)")
-        self.act_end = menu.addAction("Ende (Name endet mit Eingabe)")
+        self.act_begin = menu.addAction("Beginning (name starts with input)")
+        self.act_end = menu.addAction("End (name ends with input)")
         menu.addSeparator()
         self.act_filter = menu.addAction("Filter")
         menu.addSeparator()
         grp = QActionGroup(self)
-        self.act_both = menu.addAction("Dateien und Verzeichnisse")
-        self.act_files = menu.addAction("Nur Dateien")
-        self.act_dirs = menu.addAction("Nur Verzeichnisse")
+        self.act_both = menu.addAction("Files and folders")
+        self.act_files = menu.addAction("Files only")
+        self.act_dirs = menu.addAction("Folders only")
         for a in (self.act_begin, self.act_end, self.act_filter, self.act_both, self.act_files, self.act_dirs):
             a.setCheckable(True)
         for a in (self.act_both, self.act_files, self.act_dirs):
@@ -454,7 +454,7 @@ class FilePanel(QtWidgets.QWidget):
         self.path_edit = PathEdit(self)
         self.path_edit.returnPressed.connect(self.on_path_entered)
         self.filter_edit = QtWidgets.QLineEdit()
-        self.filter_edit.setPlaceholderText("Schnellfilter (Esc schließt)")
+        self.filter_edit.setPlaceholderText("Quick filter (Esc closes)")
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self.on_filter)
         self.filter_edit.hide()
@@ -645,11 +645,11 @@ class FilePanel(QtWidgets.QWidget):
             fs, inner = vfs.resolve(location)
             entries = fs.list(inner, show_hidden=config.get("show_hidden"))
         except vfs.ArchiveError as ex:
-            QtWidgets.QMessageBox.warning(self, "Archiv", "Archiv kann nicht geöffnet werden:\n%s" % ex)
+            QtWidgets.QMessageBox.warning(self, "Archive", "Cannot open archive:\n%s" % ex)
             return False
         except (OSError, FileNotFoundError) as ex:
             if self.isVisible():
-                QtWidgets.QMessageBox.warning(self, "Fehler", "Verzeichnis kann nicht gelesen werden:\n%s\n\n%s"
+                QtWidgets.QMessageBox.warning(self, "Error", "Cannot read folder:\n%s\n\n%s"
                                               % (location, ex))
             return False
         old_loc = self.location()
@@ -1193,18 +1193,18 @@ class FilePanel(QtWidgets.QWidget):
 
     def on_rename(self, entry, new_name):
         if "/" in new_name:
-            QtWidgets.QMessageBox.warning(self, "Umbenennen", "Ungültiger Name.")
+            QtWidgets.QMessageBox.warning(self, "Rename", "Invalid name.")
             return
         src = entry.path
         dst = os.path.join(os.path.dirname(src), new_name)
         if os.path.lexists(dst) and os.path.normcase(dst) != os.path.normcase(src):
-            if QtWidgets.QMessageBox.question(self, "Umbenennen", "%s existiert bereits. Überschreiben?" % new_name) \
+            if QtWidgets.QMessageBox.question(self, "Rename", "%s already exists. Overwrite?" % new_name) \
                     != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         try:
             os.rename(src, dst)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Umbenennen", str(ex))
+            QtWidgets.QMessageBox.warning(self, "Rename", str(ex))
             return
         self.refresh()
         self.select_name(new_name)
@@ -1214,10 +1214,10 @@ class FilePanel(QtWidgets.QWidget):
         s = self.model.stats()
         extra = ""
         if self.qs_buffer:
-            extra = "Schnellsuche: %s   |   " % self.qs_buffer
+            extra = "Quick search: %s   |   " % self.qs_buffer
         elif self.model.filter_fn is not None and not self.quick.isVisible():
-            extra = "Filter: %s (Esc hebt auf)   |   " % self.quick.edit.text()
-        self.status.setText(extra + "%s / %s in %d / %d Datei(en), %d / %d Verz." % (
+            extra = "Filter: %s (Esc clears)   |   " % self.quick.edit.text()
+        self.status.setText(extra + "%s / %s in %d / %d file(s), %d / %d dir(s)" % (
             human_size(s["msize"]), human_size(s["size"]), s["mfiles"], s["files"], s["mdirs"], s["dirs"]))
 
     def column_widths(self):
@@ -1264,28 +1264,28 @@ class DriveBar(QtWidgets.QWidget):
         self.info.setContentsMargins(6, 0, 0, 0)
         root_btn = QtWidgets.QToolButton()
         root_btn.setText("/")
-        root_btn.setToolTip("Wurzelverzeichnis (Ctrl+\\)")
+        root_btn.setToolTip("Root folder (Ctrl+\\)")
         root_btn.setAutoRaise(True)
         root_btn.clicked.connect(lambda: self.tabbed.current().go_root())
         up_btn = QtWidgets.QToolButton()
         up_btn.setText("..")
-        up_btn.setToolTip("Übergeordnetes Verzeichnis (Backspace)")
+        up_btn.setToolTip("Parent folder (Backspace)")
         up_btn.setAutoRaise(True)
         up_btn.clicked.connect(lambda: self.tabbed.current().go_up())
         home_btn = QtWidgets.QToolButton()
         home_btn.setText("~")
         home_btn.setAutoRaise(True)
-        home_btn.setToolTip("Persönlicher Ordner")
+        home_btn.setToolTip("Home folder")
         home_btn.clicked.connect(lambda: self.tabbed.current().set_location(os.path.expanduser("~")))
         hist_btn = QtWidgets.QToolButton()
         hist_btn.setText("▾")
         hist_btn.setAutoRaise(True)
-        hist_btn.setToolTip("Verlauf (Alt+↓)")
+        hist_btn.setToolTip("History (Alt+↓)")
         hist_btn.clicked.connect(lambda: self.tabbed.current().show_history_menu())
         hot_btn = QtWidgets.QToolButton()
         hot_btn.setText("*")
         hot_btn.setAutoRaise(True)
-        hot_btn.setToolTip("Verzeichnis-Hotlist (Ctrl+D)")
+        hot_btn.setToolTip("Folder hotlist (Ctrl+D)")
         hot_btn.clicked.connect(lambda: (self.tabbed.current().activate(), self.tabbed.main.cmd_DirHotlist()))
         lay.addWidget(self.combo)
         lay.addWidget(self.info, 1)
@@ -1339,7 +1339,7 @@ class DriveBar(QtWidgets.QWidget):
             b.set_current(self.drives[best][2] if best >= 0 else None)
         free, total = disk_free(d) if d else (None, None)
         if free is not None:
-            self.info.setText("%s von %s frei" % (human_size(free), human_size(total)))
+            self.info.setText("%s of %s free" % (human_size(free), human_size(total)))
         else:
             self.info.setText("")
 
@@ -1371,7 +1371,7 @@ class DriveButtons(QtWidgets.QWidget):
             b.setCheckable(True)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             free, total = disk_free(path)
-            b.setToolTip("%s:  %s\n%s%s" % (letter, label, path, ("\n%s von %s frei" % (
+            b.setToolTip("%s:  %s\n%s%s" % (letter, label, path, ("\n%s of %s free" % (
                 human_size(free), human_size(total))) if free is not None else ""))
             b.clicked.connect(lambda _c=False, p=path: self.go(p))
             self.lay.addWidget(b)
@@ -1483,7 +1483,7 @@ class TabbedPanel(QtWidgets.QWidget):
             return
         i = self.tabs.currentIndex() if i is None else i
         p = self.tabs.widget(i)
-        if p.locked and not force and QtWidgets.QMessageBox.question(self, "Tab schließen", "Tab ist gesperrt. Trotzdem schließen?") \
+        if p.locked and not force and QtWidgets.QMessageBox.question(self, "Close tab", "Tab is locked. Close anyway?") \
                 != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         self.tabs.removeTab(i)
@@ -1498,20 +1498,20 @@ class TabbedPanel(QtWidgets.QWidget):
     def tab_menu(self, pos):
         i = self.tabs.tabBar().tabAt(pos)
         menu = QtWidgets.QMenu(self)
-        menu.addAction("Neuer Tab", lambda: self.add_tab())
+        menu.addAction("New tab", lambda: self.add_tab())
         if i >= 0:
             p = self.tabs.widget(i)
-            menu.addAction("Tab schließen", lambda: self.close_tab(i))
-            menu.addAction("Andere Tabs schließen", lambda: self.close_others(i))
-            a = menu.addAction("Tab gesperrt")
+            menu.addAction("Close tab", lambda: self.close_tab(i))
+            menu.addAction("Close other tabs", lambda: self.close_others(i))
+            a = menu.addAction("Tab locked")
             a.setCheckable(True)
             a.setChecked(p.locked and not p.lock_nav)
             a.triggered.connect(lambda c: self.set_locked(p, c))
-            b = menu.addAction("Gesperrt, aber Verzeichniswechsel erlaubt")
+            b = menu.addAction("Locked, but folder changes allowed")
             b.setCheckable(True)
             b.setChecked(p.locked and p.lock_nav)
             b.triggered.connect(lambda c: self.set_locked(p, c, nav=True))
-            menu.addAction("In anderem Fenster öffnen", lambda: self.main.other_tabbed(self).add_tab(p.location()))
+            menu.addAction("Open in other panel", lambda: self.main.other_tabbed(self).add_tab(p.location()))
         qexec(menu, self.tabs.tabBar().mapToGlobal(pos))
 
     def set_locked(self, p, on, nav=False):

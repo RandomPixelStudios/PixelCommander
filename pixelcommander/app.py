@@ -6,9 +6,9 @@ import sys
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="pixelcommander", description="Zwei-Fenster-Dateimanager")
-    parser.add_argument("left", nargs="?", help="Startverzeichnis links")
-    parser.add_argument("right", nargs="?", help="Startverzeichnis rechts")
+    parser = argparse.ArgumentParser(prog="pixelcommander", description="Two-panel file manager")
+    parser.add_argument("left", nargs="?", help="Start folder left")
+    parser.add_argument("right", nargs="?", help="Start folder right")
     args = parser.parse_args()
 
     from .qt import QtWidgets, QtGui, QtCore, qexec

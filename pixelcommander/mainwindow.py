@@ -21,117 +21,117 @@ from .pixicons import builtin_icon
 # name: (label, default shortcut, icon, menu)
 COMMANDS = {
     # Dateien
-    "cm_View": ("Ansehen (Lister, nur lesen)", "F3", "document-preview", "files"),
-    "cm_ViewExternal": ("Mit externem Programm ansehen", "Alt+F3", "", "files"),
-    "cm_ImageView": ("Bildbetrachter", "Shift+F3", "image-x-generic", "files"),
-    "cm_Edit": ("Bearbeiten (Editor)", "F4", "document-edit", "files"),
-    "cm_EditNewFile": ("Neue Datei bearbeiten", "Shift+F4", "document-new", "files"),
-    "cm_Copy": ("Kopieren", "F5", "edit-copy", "files"),
-    "cm_CopySamePanel": ("Kopieren im selben Fenster", "Shift+F5", "", "files"),
-    "cm_RenMov": ("Umbenennen/Verschieben", "F6", "go-next", "files"),
-    "cm_RenameOnly": ("Umbenennen (direkt)", "Shift+F6", "edit-rename", "files"),
-    "cm_MkDir": ("Verzeichnis erstellen", "F7", "folder-new", "files"),
-    "cm_Delete": ("Löschen", "F8", "edit-delete", "files"),
-    "cm_DeleteDel": ("Löschen (Entf)", "Del", "", None),
-    "cm_DeletePermanent": ("Endgültig löschen", "Shift+Del", "edit-delete-shred", "files"),
-    "cm_DeletePermanentF8": ("Endgültig löschen (Shift+F8)", "Shift+F8", "", None),
-    "cm_CreateLink": ("Verknüpfung erstellen…", "Ctrl+Shift+F5", "insert-link", "files"),
-    "cm_ChangeAttributes": ("Attribute ändern…", "Ctrl+Shift+A", "document-properties", "files"),
-    "cm_Properties": ("Eigenschaften…", "Alt+Return", "document-properties", "files"),
-    "cm_OpenWith": ("Öffnen mit…", "", "document-open", "files"),
-    "cm_PackFiles": ("Packen…", "Alt+F5", "package-x-generic", "files"),
-    "cm_UnpackFiles": ("Entpacken…", "Alt+F9", "archive-extract", "files"),
-    "cm_TestArchive": ("Archiv testen", "Alt+Shift+F9", "", "files"),
-    "cm_CompareFilesByContent": ("Dateien vergleichen (nach Inhalt)…", "Ctrl+Shift+K", "document-compare", "files"),
-    "cm_MultiRenameFiles": ("Mehrfach-Umbenennen…", "Ctrl+M", "edit-rename", "files"),
-    "cm_CRCCreate": ("Prüfsummen erzeugen (MD5/SHA)…", "", "", "files"),
-    "cm_CRCVerify": ("Prüfsummen verifizieren…", "", "", "files"),
-    "cm_SplitFile": ("Datei aufteilen…", "", "", "files"),
-    "cm_CombineFiles": ("Dateien zusammenfügen…", "", "", "files"),
-    "cm_CalcSpace": ("Belegten Speicher berechnen", "Ctrl+L", "", "files"),
-    "cm_Exit": ("Beenden", "Alt+F4", "application-exit", "files"),
+    "cm_View": ("View (Lister, read-only)", "F3", "document-preview", "files"),
+    "cm_ViewExternal": ("View with external program", "Alt+F3", "", "files"),
+    "cm_ImageView": ("Image viewer", "Shift+F3", "image-x-generic", "files"),
+    "cm_Edit": ("Edit (editor)", "F4", "document-edit", "files"),
+    "cm_EditNewFile": ("Edit new file", "Shift+F4", "document-new", "files"),
+    "cm_Copy": ("Copy", "F5", "edit-copy", "files"),
+    "cm_CopySamePanel": ("Copy within the same panel", "Shift+F5", "", "files"),
+    "cm_RenMov": ("Rename/move", "F6", "go-next", "files"),
+    "cm_RenameOnly": ("Rename (in place)", "Shift+F6", "edit-rename", "files"),
+    "cm_MkDir": ("Create folder", "F7", "folder-new", "files"),
+    "cm_Delete": ("Delete", "F8", "edit-delete", "files"),
+    "cm_DeleteDel": ("Delete (Del)", "Del", "", None),
+    "cm_DeletePermanent": ("Delete permanently", "Shift+Del", "edit-delete-shred", "files"),
+    "cm_DeletePermanentF8": ("Delete permanently (Shift+F8)", "Shift+F8", "", None),
+    "cm_CreateLink": ("Create link…", "Ctrl+Shift+F5", "insert-link", "files"),
+    "cm_ChangeAttributes": ("Change attributes…", "Ctrl+Shift+A", "document-properties", "files"),
+    "cm_Properties": ("Properties…", "Alt+Return", "document-properties", "files"),
+    "cm_OpenWith": ("Open with…", "", "document-open", "files"),
+    "cm_PackFiles": ("Pack…", "Alt+F5", "package-x-generic", "files"),
+    "cm_UnpackFiles": ("Unpack…", "Alt+F9", "archive-extract", "files"),
+    "cm_TestArchive": ("Test archive", "Alt+Shift+F9", "", "files"),
+    "cm_CompareFilesByContent": ("Compare files (by content)…", "Ctrl+Shift+K", "document-compare", "files"),
+    "cm_MultiRenameFiles": ("Multi-rename…", "Ctrl+M", "edit-rename", "files"),
+    "cm_CRCCreate": ("Create checksums (MD5/SHA)…", "", "", "files"),
+    "cm_CRCVerify": ("Verify checksums…", "", "", "files"),
+    "cm_SplitFile": ("Split file…", "", "", "files"),
+    "cm_CombineFiles": ("Combine files…", "", "", "files"),
+    "cm_CalcSpace": ("Calculate occupied space", "Ctrl+L", "", "files"),
+    "cm_Exit": ("Exit", "Alt+F4", "application-exit", "files"),
     # Markieren
-    "cm_SelectGroup": ("Gruppe markieren…", "", "", "mark"),
-    "cm_UnselectGroup": ("Gruppe demarkieren…", "", "", "mark"),
-    "cm_SelectAll": ("Alle markieren (wie eingestellt)", "Ctrl+A", "edit-select-all", "mark"),
-    "cm_SelectAllFiles": ("Alle Dateien markieren", "", "", "mark"),
-    "cm_SelectAllFolders": ("Alle Verzeichnisse markieren", "", "", "mark"),
-    "cm_SelectAllBoth": ("Alle Dateien und Verzeichnisse markieren", "", "", "mark"),
-    "cm_ClearAll": ("Alle demarkieren", "Ctrl+Shift+D", "", "mark"),
-    "cm_UnselectAllFiles": ("Alle Dateien demarkieren", "", "", "mark"),
-    "cm_UnselectAllFolders": ("Alle Verzeichnisse demarkieren", "", "", "mark"),
-    "cm_InvertSelection": ("Markierung umkehren (wie eingestellt)", "", "edit-select-invert", "mark"),
-    "cm_ExchangeSelFiles": ("Markierung umkehren (nur Dateien)", "", "", "mark"),
-    "cm_ExchangeSelBoth": ("Markierung umkehren (Dateien und Verzeichnisse)", "", "", "mark"),
-    "cm_SelectCurrentExtension": ("Gleiche Erweiterung markieren", "", "", "mark"),
-    "cm_SaveSelection": ("Markierung speichern", "", "", "mark"),
-    "cm_RestoreSelection": ("Markierung wiederherstellen", "", "", "mark"),
-    "cm_CopyNamesToClip": ("Dateinamen in Zwischenablage", "", "", "mark"),
-    "cm_CopyFullNamesToClip": ("Namen mit Pfad in Zwischenablage", "Ctrl+Shift+C", "", "mark"),
-    "cm_CompareDirs": ("Verzeichnisse vergleichen", "Shift+F2", "view-split-left-right", "mark"),
+    "cm_SelectGroup": ("Mark group…", "", "", "mark"),
+    "cm_UnselectGroup": ("Unmark group…", "", "", "mark"),
+    "cm_SelectAll": ("Mark all (as configured)", "Ctrl+A", "edit-select-all", "mark"),
+    "cm_SelectAllFiles": ("Mark all files", "", "", "mark"),
+    "cm_SelectAllFolders": ("Mark all folders", "", "", "mark"),
+    "cm_SelectAllBoth": ("Mark all files and folders", "", "", "mark"),
+    "cm_ClearAll": ("Unmark all", "Ctrl+Shift+D", "", "mark"),
+    "cm_UnselectAllFiles": ("Unmark all files", "", "", "mark"),
+    "cm_UnselectAllFolders": ("Unmark all folders", "", "", "mark"),
+    "cm_InvertSelection": ("Invert selection (as configured)", "", "edit-select-invert", "mark"),
+    "cm_ExchangeSelFiles": ("Invert selection (files only)", "", "", "mark"),
+    "cm_ExchangeSelBoth": ("Invert selection (files and folders)", "", "", "mark"),
+    "cm_SelectCurrentExtension": ("Mark same extension", "", "", "mark"),
+    "cm_SaveSelection": ("Save selection", "", "", "mark"),
+    "cm_RestoreSelection": ("Restore selection", "", "", "mark"),
+    "cm_CopyNamesToClip": ("File names to clipboard", "", "", "mark"),
+    "cm_CopyFullNamesToClip": ("Names with path to clipboard", "Ctrl+Shift+C", "", "mark"),
+    "cm_CompareDirs": ("Compare folders", "Shift+F2", "view-split-left-right", "mark"),
     # Befehle
-    "cm_SearchFor": ("Dateien suchen…", "Alt+F7", "edit-find", "commands"),
-    "cm_SyncDirs": ("Verzeichnisse synchronisieren…", "", "folder-sync", "commands"),
-    "cm_DirHotlist": ("Verzeichnis-Hotlist", "Ctrl+D", "bookmarks", "commands"),
-    "cm_SwapPanels": ("Fenster tauschen", "Ctrl+U", "", "commands"),
-    "cm_TargetEqualSource": ("Ziel = Quelle", "Ctrl+Shift+E", "", "commands"),
-    "cm_TransferLeft": ("Verzeichnis unter Cursor links öffnen", "Ctrl+Left", "", "commands"),
-    "cm_TransferRight": ("Verzeichnis unter Cursor rechts öffnen", "Ctrl+Right", "", "commands"),
-    "cm_OpenTerminal": ("Terminal hier öffnen", "Ctrl+Shift+T", "utilities-terminal", "commands"),
-    "cm_CopyToClipboard": ("Kopieren (Zwischenablage)", "Ctrl+C", "edit-copy", "commands"),
-    "cm_CutToClipboard": ("Ausschneiden (Zwischenablage)", "Ctrl+X", "edit-cut", "commands"),
-    "cm_PasteFromClipboard": ("Einfügen (Zwischenablage)", "Ctrl+V", "edit-paste", "commands"),
-    "cm_QuickFilter": ("Schnellsuche mit Filter", "Ctrl+S", "view-filter", "commands"),
-    "cm_QuickSearch": ("Schnellsuche", "", "edit-find", "commands"),
-    "cm_LeftOpenDrives": ("Laufwerksliste links", "Alt+F1", "", "commands"),
-    "cm_RightOpenDrives": ("Laufwerksliste rechts", "Alt+F2", "", "commands"),
-    "cm_CmdLineHistory": ("Kommandozeilen-Verlauf", "Alt+F8", "", "commands"),
-    "cm_AddPathToCmdline": ("Pfad in Kommandozeile", "Ctrl+P", "", "commands"),
-    "cm_AddFilenameToCmdline": ("Dateiname in Kommandozeile", "Ctrl+Return", "", "commands"),
-    "cm_AddPathAndNameToCmdline": ("Pfad+Name in Kommandozeile", "Ctrl+Shift+Return", "", "commands"),
-    "cm_ConnectNetwork": ("Netzwerkverbindung (SFTP/FTP/SMB/WebDAV)…", "Ctrl+F", "network-server", "net"),
-    "cm_DisconnectNetwork": ("Netzwerkverbindung trennen…", "Ctrl+Shift+F", "network-offline", "net"),
+    "cm_SearchFor": ("Find files…", "Alt+F7", "edit-find", "commands"),
+    "cm_SyncDirs": ("Synchronize folders…", "", "folder-sync", "commands"),
+    "cm_DirHotlist": ("Folder hotlist", "Ctrl+D", "bookmarks", "commands"),
+    "cm_SwapPanels": ("Swap panels", "Ctrl+U", "", "commands"),
+    "cm_TargetEqualSource": ("Target = source", "Ctrl+Shift+E", "", "commands"),
+    "cm_TransferLeft": ("Open folder under cursor on the left", "Ctrl+Left", "", "commands"),
+    "cm_TransferRight": ("Open folder under cursor on the right", "Ctrl+Right", "", "commands"),
+    "cm_OpenTerminal": ("Open terminal here", "Ctrl+Shift+T", "utilities-terminal", "commands"),
+    "cm_CopyToClipboard": ("Copy (clipboard)", "Ctrl+C", "edit-copy", "commands"),
+    "cm_CutToClipboard": ("Cut (clipboard)", "Ctrl+X", "edit-cut", "commands"),
+    "cm_PasteFromClipboard": ("Paste (clipboard)", "Ctrl+V", "edit-paste", "commands"),
+    "cm_QuickFilter": ("Quick search with filter", "Ctrl+S", "view-filter", "commands"),
+    "cm_QuickSearch": ("Quick search", "", "edit-find", "commands"),
+    "cm_LeftOpenDrives": ("Drive list left", "Alt+F1", "", "commands"),
+    "cm_RightOpenDrives": ("Drive list right", "Alt+F2", "", "commands"),
+    "cm_CmdLineHistory": ("Command line history", "Alt+F8", "", "commands"),
+    "cm_AddPathToCmdline": ("Path to command line", "Ctrl+P", "", "commands"),
+    "cm_AddFilenameToCmdline": ("File name to command line", "Ctrl+Return", "", "commands"),
+    "cm_AddPathAndNameToCmdline": ("Path+name to command line", "Ctrl+Shift+Return", "", "commands"),
+    "cm_ConnectNetwork": ("Network connection (SFTP/FTP/SMB/WebDAV)…", "Ctrl+F", "network-server", "net"),
+    "cm_DisconnectNetwork": ("Disconnect network connection…", "Ctrl+Shift+F", "network-offline", "net"),
     # Ansicht
-    "cm_BriefView": ("Kurz", "Ctrl+F1", "view-list-details", "view"),
-    "cm_FullView": ("Voll", "Ctrl+F2", "view-list-text", "view"),
-    "cm_ThumbnailsView": ("Miniaturansicht", "Ctrl+Shift+F1", "view-list-icons", "view"),
-    "cm_TreeView": ("Verzeichnisbaum", "Ctrl+F8", "view-list-tree", "view"),
-    "cm_QuickView": ("Schnellansicht", "Ctrl+Q", "view-preview", "view"),
-    "cm_SortByName": ("Nach Name sortieren", "Ctrl+F3", "", "view"),
-    "cm_SortByExt": ("Nach Erweiterung sortieren", "Ctrl+F4", "", "view"),
-    "cm_SortByDate": ("Nach Datum sortieren", "Ctrl+F5", "", "view"),
-    "cm_SortBySize": ("Nach Größe sortieren", "Ctrl+F6", "", "view"),
-    "cm_SortByAttr": ("Nach Attributen sortieren", "Ctrl+F7", "", "view"),
-    "cm_ReverseOrder": ("Umgekehrte Sortierung", "", "view-sort-descending", "view"),
-    "cm_AllFiles": ("Alle Dateien", "Ctrl+F10", "", "view"),
-    "cm_ExecutablesOnly": ("Nur Programme", "Ctrl+F11", "", "view"),
-    "cm_UserFilter": ("Benutzerdefiniert (Filter)…", "Ctrl+F12", "", "view"),
-    "cm_RereadSource": ("Neu einlesen", "Ctrl+R", "view-refresh", "view"),
-    "cm_RereadF2": ("Neu einlesen (F2)", "F2", "", None),
-    "cm_ConfigShowHidden": ("Versteckte Dateien anzeigen", "Ctrl+H", "view-hidden", "view"),
-    "cm_OpenNewTab": ("Neuer Tab", "Ctrl+T", "tab-new", "view"),
-    "cm_OpenDirInNewTab": ("Verzeichnis in neuem Tab", "Ctrl+Up", "", "view"),
-    "cm_OpenDirInNewTabOther": ("Verzeichnis in neuem Tab (anderes Fenster)", "Ctrl+Shift+Up", "", "view"),
-    "cm_CloseCurrentTab": ("Tab schließen", "Ctrl+W", "tab-close", "view"),
-    "cm_CloseAllTabs": ("Alle anderen Tabs schließen", "Ctrl+Shift+W", "", "view"),
-    "cm_LockTab": ("Tab sperren / entsperren", "Ctrl+Shift+L", "object-locked", "view"),
-    "cm_LockTabNav": ("Tab sperren, Verzeichniswechsel erlaubt", "", "", "view"),
-    "cm_NextTab": ("Nächster Tab", "Ctrl+Tab", "", "view"),
-    "cm_PrevTab": ("Vorheriger Tab", "Ctrl+Shift+Tab", "", "view"),
+    "cm_BriefView": ("Brief", "Ctrl+F1", "view-list-details", "view"),
+    "cm_FullView": ("Full", "Ctrl+F2", "view-list-text", "view"),
+    "cm_ThumbnailsView": ("Thumbnails", "Ctrl+Shift+F1", "view-list-icons", "view"),
+    "cm_TreeView": ("Folder tree", "Ctrl+F8", "view-list-tree", "view"),
+    "cm_QuickView": ("Quick view", "Ctrl+Q", "view-preview", "view"),
+    "cm_SortByName": ("Sort by name", "Ctrl+F3", "", "view"),
+    "cm_SortByExt": ("Sort by extension", "Ctrl+F4", "", "view"),
+    "cm_SortByDate": ("Sort by date", "Ctrl+F5", "", "view"),
+    "cm_SortBySize": ("Sort by size", "Ctrl+F6", "", "view"),
+    "cm_SortByAttr": ("Sort by attributes", "Ctrl+F7", "", "view"),
+    "cm_ReverseOrder": ("Reverse sort order", "", "view-sort-descending", "view"),
+    "cm_AllFiles": ("All files", "Ctrl+F10", "", "view"),
+    "cm_ExecutablesOnly": ("Programs only", "Ctrl+F11", "", "view"),
+    "cm_UserFilter": ("Custom (filter)…", "Ctrl+F12", "", "view"),
+    "cm_RereadSource": ("Refresh", "Ctrl+R", "view-refresh", "view"),
+    "cm_RereadF2": ("Refresh (F2)", "F2", "", None),
+    "cm_ConfigShowHidden": ("Show hidden files", "Ctrl+H", "view-hidden", "view"),
+    "cm_OpenNewTab": ("New tab", "Ctrl+T", "tab-new", "view"),
+    "cm_OpenDirInNewTab": ("Folder in new tab", "Ctrl+Up", "", "view"),
+    "cm_OpenDirInNewTabOther": ("Folder in new tab (other panel)", "Ctrl+Shift+Up", "", "view"),
+    "cm_CloseCurrentTab": ("Close tab", "Ctrl+W", "tab-close", "view"),
+    "cm_CloseAllTabs": ("Close all other tabs", "Ctrl+Shift+W", "", "view"),
+    "cm_LockTab": ("Lock / unlock tab", "Ctrl+Shift+L", "object-locked", "view"),
+    "cm_LockTabNav": ("Lock tab, folder changes allowed", "", "", "view"),
+    "cm_NextTab": ("Next tab", "Ctrl+Tab", "", "view"),
+    "cm_PrevTab": ("Previous tab", "Ctrl+Shift+Tab", "", "view"),
     # Konfiguration
-    "cm_Config": ("Einstellungen…", "", "preferences-system", "config"),
-    "cm_ConfigHotlist": ("Hotlist konfigurieren…", "", "", "config"),
-    "cm_SaveSettings": ("Einstellungen speichern", "", "document-save", "config"),
+    "cm_Config": ("Settings…", "", "preferences-system", "config"),
+    "cm_ConfigHotlist": ("Configure hotlist…", "", "", "config"),
+    "cm_SaveSettings": ("Save settings", "", "document-save", "config"),
     # Hilfe
-    "cm_Keyboard": ("Tastaturbelegung", "F1", "help-contents", "help"),
-    "cm_CheckUpdates": ("Nach Updates suchen", "", "system-software-update", "help"),
-    "cm_About": ("Über PixelCommander", "", "help-about", "help"),
-    "cm_SwitchPanel": ("Fenster wechseln (Tab)", "", "", None),
-    "cm_FocusCmdLine": ("Kommandozeile fokussieren", "", "", None),
+    "cm_Keyboard": ("Keyboard layout", "F1", "help-contents", "help"),
+    "cm_CheckUpdates": ("Check for updates", "", "system-software-update", "help"),
+    "cm_About": ("About PixelCommander", "", "help-about", "help"),
+    "cm_SwitchPanel": ("Switch panel (Tab)", "", "", None),
+    "cm_FocusCmdLine": ("Focus command line", "", "", None),
 }
 
-MENUS = [("files", "&Dateien"), ("mark", "&Markieren"), ("commands", "&Befehle"), ("net", "&Netz"),
-         ("view", "&Ansicht"), ("config", "&Konfiguration"), ("help", "&Hilfe")]
+MENUS = [("files", "&Files"), ("mark", "&Mark"), ("commands", "&Commands"), ("net", "&Net"),
+         ("view", "&View"), ("config", "C&onfiguration"), ("help", "&Help")]
 
 SEPARATORS_AFTER = {"cm_Edit", "cm_RenameOnly", "cm_DeletePermanent", "cm_OpenWith", "cm_TestArchive",
                     "cm_MultiRenameFiles", "cm_CombineFiles", "cm_CalcSpace", "cm_UnselectGroup",
@@ -148,9 +148,9 @@ BUTTON_ABBR = {"cm_RereadSource": "↻", "cm_BriefView": "≡", "cm_FullView": "
                "cm_ConfigShowHidden": ".*", "cm_Config": "⚙", "cm_Copy": "F5", "cm_RenMov": "F6",
                "cm_QuickView": "QV", "cm_DirHotlist": "★", "cm_SwapPanels": "↔"}
 
-FKEYS = [("F3", "Ansehen", "cm_View"), ("F4", "Bearbeiten", "cm_Edit"), ("F5", "Kopieren", "cm_Copy"),
-         ("F6", "Verschieben", "cm_RenMov"), ("F7", "Neuer Ordner", "cm_MkDir"), ("F8", "Löschen", "cm_Delete"),
-         ("Alt+F4", "Beenden", "cm_Exit")]
+FKEYS = [("F3", "View", "cm_View"), ("F4", "Edit", "cm_Edit"), ("F5", "Copy", "cm_Copy"),
+         ("F6", "Move", "cm_RenMov"), ("F7", "New folder", "cm_MkDir"), ("F8", "Delete", "cm_Delete"),
+         ("Alt+F4", "Exit", "cm_Exit")]
 
 
 class CmdLine(QtWidgets.QComboBox):
@@ -275,7 +275,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         except Exception as ex:  # noqa: BLE001
             import traceback
             traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, "Fehler", str(ex))
+            QtWidgets.QMessageBox.critical(self, "Error", str(ex))
 
     def _build_ui(self):
         central = QtWidgets.QWidget()
@@ -403,10 +403,10 @@ class PixelCommander(QtWidgets.QMainWindow):
         # view menu toggles
         vm = menus["config"]
         vm.addSeparator()
-        toggles = [("show_buttonbar", "Buttonleiste"), ("show_drivebar", "Laufwerksleisten"),
-                   ("show_cmdline", "Kommandozeile"), ("show_fkeys", "Funktionstastenleiste")]
+        toggles = [("show_buttonbar", "Button bar"), ("show_drivebar", "Drive bars"),
+                   ("show_cmdline", "Command line"), ("show_fkeys", "Function key bar")]
         if not IN_FLATPAK:  # Flatpak updates come from Flatpak/Flathub, not from the app
-            toggles.append(("check_updates", "Beim Start nach Updates suchen"))
+            toggles.append(("check_updates", "Check for updates on startup"))
         for key, label in toggles:
             a = vm.addAction(label)
             a.setCheckable(True)
@@ -537,14 +537,14 @@ class PixelCommander(QtWidgets.QMainWindow):
         self.cmd_label.setText(d + " $")
 
     # ------------------------------------------------------------ helpers
-    def _need_local(self, p, what="Diese Funktion"):
+    def _need_local(self, p, what="This function"):
         if p.fs.kind == "ftp":
             QtWidgets.QMessageBox.information(self, "PixelCommander",
-                                              "%s ist auf FTP-Servern nicht möglich." % what)
+                                              "%s is not possible on FTP servers." % what)
             return False
         if p.fs.kind == "archive":
             QtWidgets.QMessageBox.information(self, "PixelCommander",
-                                              "%s ist in Archiven nicht möglich." % what)
+                                              "%s is not possible in archives." % what)
             return False
         return True
 
@@ -558,15 +558,15 @@ class PixelCommander(QtWidgets.QMainWindow):
     def _what(self, entries):
         if len(entries) == 1:
             e = entries[0]
-            return "„%s“" % e.name
+            return "“%s”" % e.name
         nd = sum(1 for e in entries if e.is_dir)
         nf = len(entries) - nd
         parts = []
         if nf:
-            parts.append("%d Datei(en)" % nf)
+            parts.append("%d file(s)" % nf)
         if nd:
-            parts.append("%d Verzeichnis(se)" % nd)
-        return " und ".join(parts)
+            parts.append("%d folder(s)" % nd)
+        return " and ".join(parts)
 
     def _mount_signature(self):
         try:
@@ -597,7 +597,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             self.view_image(path, [x.path for x in panel.model.entries if not x.is_dir and x.path])
             return
         if is_executable_file(path):
-            if QtWidgets.QMessageBox.question(self, "Ausführen", "Programm ausführen?\n%s" % path) == \
+            if QtWidgets.QMessageBox.question(self, "Run", "Run program?\n%s" % path) == \
                     QtWidgets.QMessageBox.StandardButton.Yes:
                 subprocess.Popen([path], cwd=os.path.dirname(path), start_new_session=True)
             return
@@ -607,7 +607,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             tmp = panel.fs.extract_temp(entry.path)
         except Exception as ex:  # noqa: BLE001
-            QtWidgets.QMessageBox.warning(self, "Archiv", str(ex))
+            QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
             return
         open_default(tmp)
 
@@ -635,7 +635,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 path = p.fs.extract_temp(e.path)
             except Exception as ex:  # noqa: BLE001
-                QtWidgets.QMessageBox.warning(self, "Archiv", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
                 return
             self.view_image(path)
             return
@@ -654,7 +654,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 tmp = p.fs.extract_temp(e.path)
             except Exception as ex:  # noqa: BLE001
-                QtWidgets.QMessageBox.warning(self, "Archiv", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
                 return
             self.view_file(tmp)
             return
@@ -680,10 +680,9 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 path = p.fs.extract_temp(e.path)
             except Exception as ex:  # noqa: BLE001
-                QtWidgets.QMessageBox.warning(self, "Archiv", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
                 return
-            QtWidgets.QMessageBox.information(self, "Archiv", "Die Datei wurde in einen temporären Ordner entpackt.\n"
-                                              "Änderungen werden nicht ins Archiv zurückgeschrieben:\n" + path)
+            QtWidgets.QMessageBox.information(self, "Archive", "The file was unpacked to a temporary folder.\nChanges are not written back to the archive:\n" + path)
         self.open_editor(path)
 
     def open_editor(self, path):
@@ -702,8 +701,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         if not d:
             return
         e = p.current_entry()
-        name, ok = QtWidgets.QInputDialog.getText(self, "Neue Datei bearbeiten", "Dateiname:",
-                                                  text=e.name if e and not e.is_up and not e.is_dir else "neu.txt")
+        name, ok = QtWidgets.QInputDialog.getText(self, "Edit new file", "File name:",
+                                                  text=e.name if e and not e.is_up and not e.is_dir else "new.txt")
         if not ok or not name:
             return
         path = os.path.join(d, name)
@@ -712,7 +711,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 open(path, "a").close()
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Fehler", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Error", str(ex))
                 return
         p.refresh()
         p.select_name(os.path.relpath(path, d).split("/")[0])
@@ -725,7 +724,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         apps = self._apps_for(paths[0])
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Öffnen mit")
+        dlg.setWindowTitle("Open with")
         lay = QtWidgets.QVBoxLayout(dlg)
         lst = QtWidgets.QListWidget()
         for name, exe, icon in apps:
@@ -734,7 +733,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             lst.addItem(it)
         lay.addWidget(lst)
         ed = QtWidgets.QLineEdit()
-        ed.setPlaceholderText("oder eigenes Kommando (z.B. gimp)")
+        ed.setPlaceholderText("or own command (e.g. gimp)")
         lay.addWidget(ed)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -808,18 +807,17 @@ class PixelCommander(QtWidgets.QMainWindow):
         if not entries:
             return
         dst_panel = src if same_panel else self.other_panel()
-        if move and not (self._need_local(src, "Verschieben") and self._need_local(dst_panel, "Verschieben")):
+        if move and not (self._need_local(src, "Move") and self._need_local(dst_panel, "Move")):
             return
         if dst_panel.fs.kind == "ftp" and src.fs.kind != "ftp":
             self._ftp_upload(src, entries, dst_panel)
             return
         if dst_panel.fs.kind == "ftp" and same_panel:
-            QtWidgets.QMessageBox.information(self, "Kopieren", "Kopieren innerhalb des FTP-Servers ist nicht möglich.")
+            QtWidgets.QMessageBox.information(self, "Copy", "Copying within the FTP server is not possible.")
             return
         if dst_panel.fs.kind == "archive" or (dst_panel.fs.kind == "results" and not same_panel):
             if dst_panel.fs.kind == "archive":
-                QtWidgets.QMessageBox.information(self, "Kopieren", "Das Ziel ist ein Archiv. Bitte zum Hinzufügen "
-                                                  "„Packen“ (Alt+F5) verwenden.")
+                QtWidgets.QMessageBox.information(self, "Copy", "The target is an archive. Please use “Pack” (Alt+F5) to add files.")
                 return
         dest_dir = dst_panel.local_dir() or (src.local_dir() or os.path.expanduser("~"))
         if same_panel or (len(entries) == 1 and move and dst_panel is src):
@@ -829,7 +827,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             if len(entries) > 1 or entries[0].is_dir:
                 default = dest_dir.rstrip("/") + "/"
         from .dialogs import CopyDialog
-        dlg = CopyDialog("Verschieben/Umbenennen" if move else "Kopieren", self._what(entries), default, self, move)
+        dlg = CopyDialog("Move/rename" if move else "Copy", self._what(entries), default, self, move)
         if not qexec(dlg):
             return
         target, mask, _ask = dlg.values()
@@ -848,12 +846,12 @@ class PixelCommander(QtWidgets.QMainWindow):
         else:
             dest = target
         if src.fs.kind == "archive":
-            self._start_op("extract", "Entpacken", archive=src.fs.archive, inner_paths=[e.path for e in entries],
+            self._start_op("extract", "Unpack", archive=src.fs.archive, inner_paths=[e.path for e in entries],
                            base_inner=src.inner, dest_dir=dest)
             return
         if src.fs.kind == "ftp":
             src.model.clear_marks()
-            self._start_op("ftp_download", "Herunterladen", fs=src.fs,
+            self._start_op("ftp_download", "Download", fs=src.fs,
                            items=[(e.path, e.is_dir and not e.is_link) for e in entries], dest_dir=dest,
                            new_name=new_name)
             return
@@ -862,31 +860,31 @@ class PixelCommander(QtWidgets.QMainWindow):
             # plain rename
             try:
                 if os.path.lexists(os.path.join(dest, new_name)) and QtWidgets.QMessageBox.question(
-                        self, "Umbenennen", "%s existiert. Überschreiben?" % new_name) != \
+                        self, "Rename", "%s exists. Overwrite?" % new_name) != \
                         QtWidgets.QMessageBox.StandardButton.Yes:
                     return
                 os.rename(sources[0], os.path.join(dest, new_name))
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Umbenennen", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Rename", str(ex))
             src.refresh()
             src.select_name(new_name)
             return
         if new_name and not move and os.path.dirname(sources[0]) == dest and new_name == os.path.basename(sources[0]):
-            QtWidgets.QMessageBox.warning(self, "Kopieren", "Eine Datei kann nicht auf sich selbst kopiert werden.")
+            QtWidgets.QMessageBox.warning(self, "Copy", "A file cannot be copied onto itself.")
             return
         src.model.clear_marks()
-        self._start_op("copy", "Verschieben" if move else "Kopieren", sources=sources, dest_dir=dest,
+        self._start_op("copy", "Move" if move else "Copy", sources=sources, dest_dir=dest,
                        new_name=new_name, mask=mask, move=move)
 
     def _ftp_upload(self, src, entries, dst_panel):
         if not src.fs.is_local:
-            QtWidgets.QMessageBox.information(self, "Hochladen", "Nur lokale Dateien können hochgeladen werden.")
+            QtWidgets.QMessageBox.information(self, "Upload", "Only local files can be uploaded.")
             return
-        if QtWidgets.QMessageBox.question(self, "Hochladen", "%s hochladen nach\n%s ?" % (
+        if QtWidgets.QMessageBox.question(self, "Upload", "Upload %s to\n%s ?" % (
                 self._what(entries), dst_panel.location_text())) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         src.model.clear_marks()
-        self._start_op("ftp_upload", "Hochladen", fs=dst_panel.fs, sources=[e.path for e in entries],
+        self._start_op("ftp_upload", "Upload", fs=dst_panel.fs, sources=[e.path for e in entries],
                        dest_inner=dst_panel.inner)
 
     def cmd_CopySamePanel(self):
@@ -902,7 +900,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         d = p.local_dir()
         if p.fs.kind == "ftp":
-            name, ok = QtWidgets.QInputDialog.getText(self, "Neues Verzeichnis", "Neues Verzeichnis auf dem Server:")
+            name, ok = QtWidgets.QInputDialog.getText(self, "New folder", "New folder on the server:")
             name = name.strip().strip("/")
             if not ok or not name:
                 return
@@ -912,19 +910,19 @@ class PixelCommander(QtWidgets.QMainWindow):
                     path = p.fs.join(path, part)
                     p.fs.mkdir(path)
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Verzeichnis erstellen", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Create folder", str(ex))
                 return
             p.refresh()
             p.select_name(name.split("/")[0])
             return
         if not d:
-            self._need_local(p, "Verzeichnis erstellen")
+            self._need_local(p, "Create folder")
             return
         e = p.current_entry()
         default = e.name if e and not e.is_up and e.is_dir else (split_ext(e.name)[0] if e and not e.is_up else "")
         dlg = QtWidgets.QInputDialog(self)
-        dlg.setWindowTitle("Neues Verzeichnis")
-        dlg.setLabelText("Neues Verzeichnis (auch mehrere Ebenen, z.B. a/b/c):")
+        dlg.setWindowTitle("New folder")
+        dlg.setLabelText("New folder (several levels allowed, e.g. a/b/c):")
         dlg.setTextValue(default)
         if not qexec(dlg):
             return
@@ -935,7 +933,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             os.makedirs(path)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Verzeichnis erstellen", str(ex))
+            QtWidgets.QMessageBox.warning(self, "Create folder", str(ex))
             return
         p.refresh()
         rel = os.path.relpath(path, d)
@@ -944,13 +942,13 @@ class PixelCommander(QtWidgets.QMainWindow):
     def _delete(self, permanent=False):
         p = self.active_panel()
         if p.fs.kind == "archive":
-            QtWidgets.QMessageBox.information(self, "Löschen", "Löschen in Archiven wird nicht unterstützt.")
+            QtWidgets.QMessageBox.information(self, "Delete", "Deleting inside archives is not supported.")
             return
         entries = p.selected_entries()
         if not entries:
             return
         if p.fs.kind == "ftp":
-            if QtWidgets.QMessageBox.question(self, "Löschen", "%s auf dem Server ENDGÜLTIG löschen?" %
+            if QtWidgets.QMessageBox.question(self, "Delete", "PERMANENTLY delete %s on the server?" %
                                               self._what(entries)) != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             row = p.current_row()
@@ -959,17 +957,17 @@ class PixelCommander(QtWidgets.QMainWindow):
             def fin_ftp(ok, msg):
                 self._refresh_all()
                 p.select_row(row)
-            fileops.start("ftp_delete", "Löschen", self, fin_ftp, fs=p.fs,
+            fileops.start("ftp_delete", "Delete", self, fin_ftp, fs=p.fs,
                           items=[(e.path, e.is_dir and not e.is_link) for e in entries])
             return
         trash = config.get("use_trash", True) and not permanent
         if config.get("confirm_delete", True) or permanent:
-            msg = "%s %s?" % (self._what(entries), "in den Papierkorb verschieben" if trash else "ENDGÜLTIG löschen")
+            msg = "%s %s?" % (self._what(entries), "move to trash" if trash else "Delete PERMANENTLY")
             nonempty = [e for e in entries if e.is_dir and not e.is_link and _dir_nonempty(e.path)]
             if nonempty and not trash:
-                msg += "\n\nAchtung: %d Verzeichnis(se) sind nicht leer!" % len(nonempty)
+                msg += "\n\nWarning: %d folder(s) are not empty!" % len(nonempty)
             box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Question if trash else
-                                        QtWidgets.QMessageBox.Icon.Warning, "Löschen", msg,
+                                        QtWidgets.QMessageBox.Icon.Warning, "Delete", msg,
                                         QtWidgets.QMessageBox.StandardButton.Yes |
                                         QtWidgets.QMessageBox.StandardButton.No, self)
             box.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Yes)
@@ -981,7 +979,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         def fin(ok, msg):
             self._refresh_all()
             p.select_row(row)
-        fileops.start("delete", "Löschen", self, fin, sources=[e.path for e in entries], trash=trash)
+        fileops.start("delete", "Delete", self, fin, sources=[e.path for e in entries], trash=trash)
 
     def cmd_Delete(self):
         self._delete(False)
@@ -1000,18 +998,18 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         dest = target or panel.local_dir()
         if not dest:
-            QtWidgets.QMessageBox.information(self, "Ablegen", "Hier können keine Dateien abgelegt werden.")
+            QtWidgets.QMessageBox.information(self, "Drop", "Files cannot be dropped here.")
             return
         paths = [x for x in paths if os.path.dirname(x.rstrip("/")) != dest.rstrip("/") or action == "link"]
         if not paths:
             return
         if action == "ask":
             menu = QtWidgets.QMenu(self)
-            ca = menu.addAction(QtGui.QIcon.fromTheme("edit-copy"), "Hierher kopieren")
-            ma = menu.addAction(QtGui.QIcon.fromTheme("go-jump"), "Hierher verschieben")
-            la = menu.addAction(QtGui.QIcon.fromTheme("insert-link"), "Verknüpfung hier erstellen")
+            ca = menu.addAction(QtGui.QIcon.fromTheme("edit-copy"), "Copy here")
+            ma = menu.addAction(QtGui.QIcon.fromTheme("go-jump"), "Move here")
+            la = menu.addAction(QtGui.QIcon.fromTheme("insert-link"), "Create link here")
             menu.addSeparator()
-            menu.addAction("Abbrechen")
+            menu.addAction("Cancel")
             r = qexec(menu, QtGui.QCursor.pos())
             action = {ca: "copy", ma: "move", la: "link"}.get(r)
             if not action:
@@ -1021,14 +1019,14 @@ class PixelCommander(QtWidgets.QMainWindow):
                 try:
                     os.symlink(x, os.path.join(dest, os.path.basename(x)))
                 except OSError as ex:
-                    QtWidgets.QMessageBox.warning(self, "Verknüpfung", str(ex))
+                    QtWidgets.QMessageBox.warning(self, "Link", str(ex))
             self._refresh_all()
             return
-        if config.get("confirm_drop", True) and QtWidgets.QMessageBox.question(self, "Drag & Drop", "%d Objekt(e) nach %s %s?" % (
-                len(paths), dest, "verschieben" if action == "move" else "kopieren")) != \
+        if config.get("confirm_drop", True) and QtWidgets.QMessageBox.question(self, "Drag & Drop", "%s %d item(s) to %s?" % (
+                "Move" if action == "move" else "Copy", len(paths), dest)) != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return
-        self._start_op("copy", "Verschieben" if action == "move" else "Kopieren", sources=paths, dest_dir=dest,
+        self._start_op("copy", "Move" if action == "move" else "Copy", sources=paths, dest_dir=dest,
                        move=action == "move")
 
     # ------------------------------------------------------------ clipboard
@@ -1046,7 +1044,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         md.setData("x-special/gnome-copied-files", gnome.encode())
         md.setData("application/x-kde-cutselection", b"1" if cut else b"0")
         QtWidgets.QApplication.clipboard().setMimeData(md)
-        self.statusBar().showMessage("%d Objekt(e) %s" % (len(paths), "ausgeschnitten" if cut else "kopiert"), 3000)
+        self.statusBar().showMessage("%d item(s) %s" % (len(paths), "ausgeschnitten" if cut else "kopiert"), 3000)
 
     def cmd_CopyToClipboard(self):
         self._set_clip(False)
@@ -1085,12 +1083,12 @@ class PixelCommander(QtWidgets.QMainWindow):
                     else:
                         shutil.copy2(x, tgt, follow_symlinks=False)
                 except OSError as ex:
-                    QtWidgets.QMessageBox.warning(self, "Einfügen", str(ex))
+                    QtWidgets.QMessageBox.warning(self, "Paste", str(ex))
             paths = [x for x in paths if x not in same]
             p.refresh()
             if not paths:
                 return
-        self._start_op("copy", "Verschieben" if cut else "Kopieren", sources=paths, dest_dir=dest, move=cut)
+        self._start_op("copy", "Move" if cut else "Copy", sources=paths, dest_dir=dest, move=cut)
         if cut:
             QtWidgets.QApplication.clipboard().clear()
 
@@ -1109,7 +1107,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         dlg = QtWidgets.QDialog(self)
         dlg.setWindowTitle(title)
         lay = QtWidgets.QVBoxLayout(dlg)
-        lay.addWidget(QtWidgets.QLabel("Maske, z.B. *.txt *.doc | *.bak   (Verzeichnisse: name/ )"))
+        lay.addWidget(QtWidgets.QLabel("Mask, e.g. *.txt *.doc | *.bak   (folders: name/ )"))
         cb = QtWidgets.QComboBox()
         cb.setEditable(True)
         hist = config.get("select_history", []) or ["*.*"]
@@ -1118,7 +1116,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         cb.lineEdit().selectAll()
         cb.setMinimumWidth(360)
         lay.addWidget(cb)
-        dirs = QtWidgets.QCheckBox("Auch Verzeichnisse")
+        dirs = QtWidgets.QCheckBox("Folders too")
         dirs.setChecked(bool(config.get("select_group_dirs", False)))
         lay.addWidget(dirs)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
@@ -1133,12 +1131,12 @@ class PixelCommander(QtWidgets.QMainWindow):
         return t, dirs.isChecked()
 
     def cmd_SelectGroup(self):
-        r = self._ask_mask("Gruppe markieren")
+        r = self._ask_mask("Mark group")
         if r:
             self.active_panel().mark_mask(r[0], True, r[1])
 
     def cmd_UnselectGroup(self):
-        r = self._ask_mask("Gruppe demarkieren")
+        r = self._ask_mask("Unmark group")
         if r:
             self.active_panel().mark_mask(r[0], False, r[1])
 
@@ -1196,13 +1194,13 @@ class PixelCommander(QtWidgets.QMainWindow):
         a.model.mark_where(lambda e: e.name in ma)
         b.model.mark_where(lambda e: e.name in mb)
         if not ma and not mb:
-            QtWidgets.QMessageBox.information(self, "Verzeichnisse vergleichen",
-                                              "Die Dateien in beiden Verzeichnissen sind gleich.")
+            QtWidgets.QMessageBox.information(self, "Compare folders",
+                                              "The files in both folders are the same.")
 
     # ------------------------------------------------------------ archives
     def cmd_PackFiles(self):
         p = self.active_panel()
-        if not self._need_local(p, "Packen"):
+        if not self._need_local(p, "Pack"):
             return
         entries = p.selected_entries()
         if not entries:
@@ -1223,11 +1221,11 @@ class PixelCommander(QtWidgets.QMainWindow):
         if dlg.each.isChecked():
             for e in entries:
                 t = os.path.join(os.path.dirname(target), (e.name if e.is_dir else split_ext(e.name)[0]) + "." + fmt)
-                self._start_op("pack", "Packen", sources=[e.path], base_dir=os.path.dirname(e.path), archive=t,
+                self._start_op("pack", "Pack", sources=[e.path], base_dir=os.path.dirname(e.path), archive=t,
                                fmt=fmt, move=dlg.move.isChecked(), level=dlg.level.value(),
                                password=dlg.password.text() or None)
             return
-        self._start_op("pack", "Packen", sources=[e.path for e in entries], base_dir=base, archive=target, fmt=fmt,
+        self._start_op("pack", "Pack", sources=[e.path for e in entries], base_dir=base, archive=target, fmt=fmt,
                        move=dlg.move.isChecked(), level=dlg.level.value(), password=dlg.password.text() or None)
 
     def cmd_UnpackFiles(self):
@@ -1240,18 +1238,18 @@ class PixelCommander(QtWidgets.QMainWindow):
             from .dialogs import UnpackDialog
             dlg = UnpackDialog(self._what(entries), dest, self)
             if qexec(dlg):
-                self._start_op("extract", "Entpacken", archive=p.fs.archive, inner_paths=[e.path for e in entries],
+                self._start_op("extract", "Unpack", archive=p.fs.archive, inner_paths=[e.path for e in entries],
                                base_inner=p.inner, dest_dir=dlg.dest.text())
             return
         archives = [e.path for e in p.selected_entries() if not e.is_dir and vfs.is_archive_name(e.name)]
         if not archives:
-            QtWidgets.QMessageBox.information(self, "Entpacken", "Keine Archive markiert.")
+            QtWidgets.QMessageBox.information(self, "Unpack", "No archives marked.")
             return
         from .dialogs import UnpackDialog
-        dlg = UnpackDialog("%d Archiv(e)" % len(archives), dest, self)
+        dlg = UnpackDialog("%d archive(s)" % len(archives), dest, self)
         if not qexec(dlg):
             return
-        self._start_op("unpack", "Entpacken", archives=archives, dest_dir=dlg.dest.text().strip(),
+        self._start_op("unpack", "Unpack", archives=archives, dest_dir=dlg.dest.text().strip(),
                        separate=dlg.separate.isChecked(), mask=dlg.mask.text())
 
     def cmd_TestArchive(self):
@@ -1267,7 +1265,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                     import zipfile
                     with zipfile.ZipFile(a) as zf:
                         bad = zf.testzip()
-                    results.append("%s: %s" % (os.path.basename(a), "OK" if bad is None else "FEHLER in " + bad))
+                    results.append("%s: %s" % (os.path.basename(a), "OK" if bad is None else "ERROR in " + bad))
                 elif be == "tar":
                     import tarfile
                     with tarfile.open(a) as tf:
@@ -1279,19 +1277,19 @@ class PixelCommander(QtWidgets.QMainWindow):
                     results.append("%s: OK" % os.path.basename(a))
                 elif be == "7z":
                     r = subprocess.run([vfs.sevenzip(), "t", a], capture_output=True, text=True, errors="replace")
-                    results.append("%s: %s" % (os.path.basename(a), "OK" if r.returncode == 0 else "FEHLER"))
+                    results.append("%s: %s" % (os.path.basename(a), "OK" if r.returncode == 0 else "FAILED"))
                 else:
-                    results.append("%s: nicht testbar" % os.path.basename(a))
+                    results.append("%s: cannot be tested" % os.path.basename(a))
             except Exception as ex:  # noqa: BLE001
-                results.append("%s: FEHLER %s" % (os.path.basename(a), ex))
+                results.append("%s: ERROR %s" % (os.path.basename(a), ex))
         if results:
-            QtWidgets.QMessageBox.information(self, "Archiv testen", "\n".join(results))
+            QtWidgets.QMessageBox.information(self, "Test archive", "\n".join(results))
 
     # ------------------------------------------------------------ tools
     def cmd_MultiRenameFiles(self):
         p = self.active_panel()
         if not p.fs.is_local:
-            self._need_local(p, "Umbenennen")
+            self._need_local(p, "Rename")
             return
         entries = p.model.marked_entries() or [e for e in p.model.entries if not e.is_up]
         if not entries:
@@ -1355,7 +1353,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         if qexec(dlg):
             err = dlg.apply()
             if err:
-                QtWidgets.QMessageBox.warning(self, "Attribute", "\n".join(err[:30]))
+                QtWidgets.QMessageBox.warning(self, "Attributes", "\n".join(err[:30]))
             p.refresh()
 
     def cmd_Properties(self):
@@ -1382,7 +1380,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 dlg.create()
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Verknüpfung", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Link", str(ex))
             self._refresh_all()
 
     def cmd_CRCCreate(self):
@@ -1413,7 +1411,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 split_file(e.path, dlg.dest.text(), dlg.part_size(), dlg.crc.isChecked(), self)
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Aufteilen", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Split", str(ex))
             self._refresh_all()
 
     def cmd_CombineFiles(self):
@@ -1425,7 +1423,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             combine_files(e.path, self.other_panel().local_dir() or p.local_dir(), self)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Zusammenfügen", str(ex))
+            QtWidgets.QMessageBox.warning(self, "Combine", str(ex))
         self._refresh_all()
 
     def cmd_CalcSpace(self):
@@ -1451,8 +1449,8 @@ class PixelCommander(QtWidgets.QMainWindow):
             a.triggered.connect(lambda _c=False, path=item.get("path"): self._hot_go(path))
         if config.get("hotlist"):
             menu.addSeparator()
-        menu.addAction(QtGui.QIcon.fromTheme("list-add"), "Aktuelles Verzeichnis hinzufügen", self._hot_add)
-        menu.addAction("Konfigurieren…", self.cmd_ConfigHotlist)
+        menu.addAction(QtGui.QIcon.fromTheme("list-add"), "Add current folder", self._hot_add)
+        menu.addAction("Configure…", self.cmd_ConfigHotlist)
         pos = p.path_edit.mapToGlobal(QtCore.QPoint(0, p.path_edit.height()))
         qexec(menu, pos)
 
@@ -1466,7 +1464,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         loc = p.location()
         if p.fs.kind == "results":
             return
-        title, ok = QtWidgets.QInputDialog.getText(self, "Hotlist", "Titel:",
+        title, ok = QtWidgets.QInputDialog.getText(self, "Hotlist", "Title:",
                                                    text=os.path.basename(loc.rstrip("/")) or loc)
         if ok:
             config["hotlist"] = config.get("hotlist", []) + [{"title": title or loc, "path": loc}]
@@ -1538,7 +1536,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         d = p.local_dir() or os.path.expanduser("~")
         if not open_terminal(d):
-            QtWidgets.QMessageBox.warning(self, "Terminal", "Terminal „%s“ konnte nicht gestartet werden."
+            QtWidgets.QMessageBox.warning(self, "Terminal", "Could not start terminal “%s”."
                                           % config.get("terminal"))
 
     def run_in_terminal(self, path):
@@ -1630,7 +1628,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                 if found:
                     p.set_location(found)
                 else:
-                    QtWidgets.QMessageBox.warning(self, "cd", "Verzeichnis nicht gefunden:\n%s" % full)
+                    QtWidgets.QMessageBox.warning(self, "cd", "Folder not found:\n%s" % full)
             p.activate(focus=True)
             return
         if in_terminal:
@@ -1640,7 +1638,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                 subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Ausführen", str(ex))
+                QtWidgets.QMessageBox.warning(self, "Run", str(ex))
         p.activate(focus=True)
         QtCore.QTimer.singleShot(800, p.refresh)
 
@@ -1701,8 +1699,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             elif cmd == "cm_OpenTerminal":
                 open_terminal(paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]))
             else:
-                self.statusBar().showMessage("Auf diesen Button können keine Dateien gezogen werden. Zum Anlegen "
-                                             "eines neuen Buttons auf eine freie Stelle ziehen.", 4000)
+                self.statusBar().showMessage("Files cannot be dropped on this button. Drop on an empty spot to create a new button.", 4000)
             return
         buttons = list(config.get("buttons", []))
         index = max(0, min(index, len(buttons)))
@@ -1713,7 +1710,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         config.save()
         self._build_buttonbar()
         self.apply_settings()
-        self.statusBar().showMessage("%d Button(s) hinzugefügt" % len(paths), 3000)
+        self.statusBar().showMessage("%d button(s) added" % len(paths), 3000)
 
     def edit_button(self, index):
         buttons = list(config.get("buttons", []))
@@ -1721,13 +1718,13 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         cmd, icon, tip = (list(buttons[index]) + ["", "", ""])[:3]
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Button bearbeiten")
+        dlg.setWindowTitle("Edit button")
         f = QtWidgets.QFormLayout(dlg)
         ce = QtWidgets.QLineEdit(cmd)
-        ce.setToolTip("cm_… = interner Befehl, cd:/pfad = Verzeichnis wechseln, sonst Programm (%s = Datei)")
+        ce.setToolTip("cm_… = internal command, cd:/path = change folder, otherwise program (%s = file)")
         ie = QtWidgets.QLineEdit(icon)
         te = QtWidgets.QLineEdit(tip)
-        f.addRow("Kommando:", ce)
+        f.addRow("Command:", ce)
         irow = QtWidgets.QHBoxLayout()
         prev = QtWidgets.QLabel()
         prev.setFixedSize(28, 28)
@@ -1737,7 +1734,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             prev.setPixmap(ic.pixmap(24, 24) if not ic.isNull() else QtGui.QPixmap())
         ie.textChanged.connect(upd_prev)
         upd_prev()
-        pick = QtWidgets.QPushButton("Auswählen…")
+        pick = QtWidgets.QPushButton("Choose…")
 
         def do_pick():
             r = pick_icon(ie.text().strip(), dlg)
@@ -1747,7 +1744,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         irow.addWidget(prev)
         irow.addWidget(ie, 1)
         irow.addWidget(pick)
-        f.addRow("Symbol:", irow)
+        f.addRow("Icon:", irow)
         f.addRow("Tooltip:", te)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -1780,7 +1777,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             port = int(port) if port else (22 if scheme == "sftp" else 21)
         except ValueError:
-            QtWidgets.QMessageBox.warning(self, title, "Ungültiger Port: %s" % port)
+            QtWidgets.QMessageBox.warning(self, title, "Invalid port: %s" % port)
             return
         if scheme == "sftp":
             fs = sftpfs.SftpFS(host, port, user, password)
@@ -1794,17 +1791,16 @@ class PixelCommander(QtWidgets.QMainWindow):
             except sftpfs.UnknownHostKey as ex:
                 QtWidgets.QApplication.restoreOverrideCursor()
                 if QtWidgets.QMessageBox.question(
-                        self, title, "%s\n\nDem Server vertrauen und den Schlüssel in ~/.ssh/known_hosts "
-                        "speichern?" % ex) != QtWidgets.QMessageBox.StandardButton.Yes:
+                        self, title, "%s\n\nTrust the server and save the key to ~/.ssh/known_hosts?" % ex) != QtWidgets.QMessageBox.StandardButton.Yes:
                     return
                 try:
                     fs.trust_key(ex.key)
                 except OSError as ex2:
-                    QtWidgets.QMessageBox.warning(self, title, "known_hosts nicht schreibbar:\n%s" % ex2)
+                    QtWidgets.QMessageBox.warning(self, title, "known_hosts not writable:\n%s" % ex2)
                     return
                 continue
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, title, "Verbindung fehlgeschlagen:\n%s" % ex)
+                QtWidgets.QMessageBox.warning(self, title, "Connection failed:\n%s" % ex)
                 return
             finally:
                 QtWidgets.QApplication.restoreOverrideCursor()
@@ -1821,28 +1817,28 @@ class PixelCommander(QtWidgets.QMainWindow):
     def cmd_ConnectNetwork(self):
         gio = shutil.which("gio")
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Netzwerkverbindung")
+        dlg.setWindowTitle("Network connection")
         f = QtWidgets.QFormLayout(dlg)
         proto = QtWidgets.QComboBox()
         proto.addItems(["sftp", "ftp", "ftps", "smb", "dav", "davs", "nfs", "afp"])
         host = QtWidgets.QLineEdit()
         port = QtWidgets.QLineEdit()
-        port.setPlaceholderText("Standard")
+        port.setPlaceholderText("Default")
         path = QtWidgets.QLineEdit()
         user = QtWidgets.QLineEdit(os.environ.get("USER", ""))
-        user.setPlaceholderText("leer = anonymous (FTP)")
+        user.setPlaceholderText("empty = anonymous (FTP)")
         pw = QtWidgets.QLineEdit()
         pw.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         hist = QtWidgets.QComboBox()
         hist.addItem("")
         hist.addItems(config.get("net_history", []))
-        f.addRow("Zuletzt:", hist)
-        f.addRow("Protokoll:", proto)
+        f.addRow("Recent:", hist)
+        f.addRow("Protocol:", proto)
         f.addRow("Server:", host)
         f.addRow("Port:", port)
-        f.addRow("Pfad/Freigabe:", path)
-        f.addRow("Benutzer:", user)
-        f.addRow("Passwort:", pw)
+        f.addRow("Path/share:", path)
+        f.addRow("User:", user)
+        f.addRow("Password:", pw)
 
         def from_hist(t):
             if not t:
@@ -1855,9 +1851,8 @@ class PixelCommander(QtWidgets.QMainWindow):
             user.setText(u.userName())
         hist.currentTextChanged.connect(from_hist)
         from . import sftpfs
-        f.addRow(QtWidgets.QLabel("SFTP (SSH)%s, FTP/FTPS: direkte Verbindung. Andere Protokolle über GVFS (gio mount).\n"
-                                  "SFTP: Passwort leer = SSH-Schlüssel / ssh-agent." %
-                                  ("" if sftpfs.available() else " – über GVFS, da python3-paramiko fehlt")))
+        f.addRow(QtWidgets.QLabel("SFTP (SSH)%s, FTP/FTPS: direct connection. Other protocols via GVFS (gio mount).\nSFTP: empty password = SSH key / ssh-agent." %
+                                  ("" if sftpfs.available() else " – via GVFS, because python3-paramiko is missing")))
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
@@ -1870,7 +1865,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                               pw.text(), path.text().strip())
             return
         if not gio:
-            QtWidgets.QMessageBox.warning(self, "Netzwerk", "„gio“ wurde nicht gefunden (Paket gvfs / libglib2.0-bin).")
+            QtWidgets.QMessageBox.warning(self, "Network", "“gio” was not found (package gvfs / libglib2.0-bin).")
             return
         url = "%s://%s%s%s%s" % (proto.currentText(), (user.text() + "@") if user.text() else "",
                                  host.text().strip(), (":" + port.text().strip()) if port.text().strip() else "",
@@ -1889,8 +1884,8 @@ class PixelCommander(QtWidgets.QMainWindow):
             QtWidgets.QApplication.restoreOverrideCursor()
         gvfs = "/run/user/%d/gvfs" % os.getuid()
         if r is not None and r.returncode != 0 and "already mounted" not in (r.stderr or "").lower() \
-                and "bereits eingehängt" not in (r.stderr or ""):
-            QtWidgets.QMessageBox.warning(self, "Netzwerk", "Verbindung fehlgeschlagen:\n%s" % (r.stderr or r.stdout))
+                and "already mounted" not in (r.stderr or ""):
+            QtWidgets.QMessageBox.warning(self, "Network", "Connection failed:\n%s" % (r.stderr or r.stdout))
             return
         after = set(os.listdir(gvfs)) if os.path.isdir(gvfs) else set()
         new = sorted(after - before)
@@ -1906,8 +1901,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             for tp in (self.left, self.right):
                 tp.drivebar.reload()
         else:
-            QtWidgets.QMessageBox.information(self, "Netzwerk", "Verbunden, aber kein FUSE-Pfad gefunden (gvfs-fuse "
-                                              "installiert?).")
+            QtWidgets.QMessageBox.information(self, "Network", "Connected, but no FUSE path found (is gvfs-fuse installed?).")
 
     def cmd_DisconnectNetwork(self):
         gvfs = "/run/user/%d/gvfs" % os.getuid()
@@ -1918,9 +1912,9 @@ class PixelCommander(QtWidgets.QMainWindow):
         from . import ftpfs
         ftps = {c.base_url: c for c in ftpfs.connections()}
         if not mounts and not ftps:
-            QtWidgets.QMessageBox.information(self, "Netzwerk", "Keine Netzwerkverbindungen vorhanden.")
+            QtWidgets.QMessageBox.information(self, "Network", "No network connections.")
             return
-        item, ok = QtWidgets.QInputDialog.getItem(self, "Verbindung trennen", "Verbindung:",
+        item, ok = QtWidgets.QInputDialog.getItem(self, "Disconnect", "Connection:",
                                                   list(ftps) + mounts, 0, False)
         if not ok:
             return
@@ -1937,7 +1931,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                     p.set_location(os.path.expanduser("~"))
         r = subprocess.run(["gio", "mount", "-u", os.path.join(gvfs, item)], capture_output=True, text=True)
         if r.returncode != 0:
-            QtWidgets.QMessageBox.warning(self, "Netzwerk", r.stderr)
+            QtWidgets.QMessageBox.warning(self, "Network", r.stderr)
         for tp in (self.left, self.right):
             tp.drivebar.reload()
 
@@ -2015,7 +2009,7 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def cmd_UserFilter(self):
         p = self.active_panel()
-        m, ok = QtWidgets.QInputDialog.getText(self, "Filter", "Nur Dateien anzeigen, die passen auf (z.B. *.jpg):",
+        m, ok = QtWidgets.QInputDialog.getText(self, "Filter", "Show only files matching (e.g. *.jpg):",
                                                text=p.filter_edit.text() or "*.*")
         if ok:
             p.filter_edit.show()
@@ -2071,7 +2065,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         on = not (p.locked and not p.lock_nav)
         tp.set_locked(p, on)
-        self.statusBar().showMessage("Tab %s" % ("gesperrt – Verzeichniswechsel öffnet einen neuen Tab" if on
+        self.statusBar().showMessage("Tab %s" % ("locked – changing folder opens a new tab" if on
                                                   else "entsperrt"), 3000)
 
     def cmd_LockTabNav(self):
@@ -2080,7 +2074,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         on = not (p.locked and p.lock_nav)
         tp.set_locked(p, on, nav=True)
         self.statusBar().showMessage("Tab %s" % (
-            "gesperrt, Verzeichniswechsel erlaubt – beim erneuten Aktivieren zurück nach " + (p.lock_path or "")
+            "locked, folder changes allowed – returns on re-activation to " + (p.lock_path or "")
             if on else "entsperrt"), 4000)
 
     def cmd_CloseAllTabs(self):
@@ -2113,30 +2107,30 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def cmd_SaveSettings(self):
         self.save_state()
-        self.statusBar().showMessage("Einstellungen gespeichert", 2000)
+        self.statusBar().showMessage("Settings saved", 2000)
 
     def cmd_Keyboard(self):
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Tastaturbelegung")
+        dlg.setWindowTitle("Keyboard layout")
         lay = QtWidgets.QVBoxLayout(dlg)
         t = QtWidgets.QTableWidget(0, 2)
-        t.setHorizontalHeaderLabels(["Taste", "Funktion"])
+        t.setHorizontalHeaderLabels(["Key", "Function"])
         t.horizontalHeader().setStretchLastSection(True)
         t.verticalHeader().hide()
         rows = [(a.shortcut().toString(), a.text()) for n, a in self.actions.items() if a.shortcut().toString()]
-        rows += [("Tab", "Fenster wechseln"), ("Enter", "Öffnen / Verzeichnis wechseln / Archiv öffnen"),
-                 ("Shift+Enter", "Programm/Kommando im Terminal ausführen"),
-                 ("Backspace / Ctrl+PgUp", "Übergeordnetes Verzeichnis"), ("Ctrl+PgDown", "Verzeichnis/Archiv öffnen"),
-                 ("Ctrl+\\", "Wurzelverzeichnis"), ("Alt+← / Alt+→", "Zurück / Vorwärts im Verlauf"),
-                 ("Alt+↓", "Verzeichnisverlauf"), ("Einfg", "Datei markieren und weiter"),
-                 ("Leertaste", "Markieren (bei Verzeichnis: Größe berechnen)"),
-                 ("Shift+Pfeiltasten", "Markieren"), ("Num +", "Gruppe markieren"), ("Num -", "Gruppe demarkieren"),
-                 ("Num *", "Markierung umkehren"), ("Num /", "Markierung wiederherstellen"),
-                 ("Alt+Num +", "Gleiche Erweiterung markieren"), ("Ctrl+Num + / -", "Alle (de)markieren"),
-                 ("Buchstaben", "Schnellsuche (einstellbar)"), ("Esc", "Kommandozeile leeren / Filter schließen"),
-                 ("Doppelklick Tab-Leiste", "Neuer Tab / Tab schließen"), ("Mittelklick Tab", "Tab schließen"),
-                 ("Lister: 1/2/3/4", "Text / Binär / Hex / Bild"), ("Lister: N / P", "Nächste / vorherige Datei"),
-                 ("Lister: F7 / F3", "Suchen / Weitersuchen"), ("Lister: W", "Zeilenumbruch")]
+        rows += [("Tab", "Switch panel"), ("Enter", "Open / change folder / open archive"),
+                 ("Shift+Enter", "Run program/command in terminal"),
+                 ("Backspace / Ctrl+PgUp", "Parent folder"), ("Ctrl+PgDown", "Open folder/archive"),
+                 ("Ctrl+\\", "Root folder"), ("Alt+← / Alt+→", "Back / forward in history"),
+                 ("Alt+↓", "Folder history"), ("Ins", "Mark file and move on"),
+                 ("Space", "Mark (folder: calculate size)"),
+                 ("Shift+arrow keys", "Mark"), ("Num +", "Mark group"), ("Num -", "Unmark group"),
+                 ("Num *", "Invert selection"), ("Num /", "Restore selection"),
+                 ("Alt+Num +", "Mark same extension"), ("Ctrl+Num + / -", "(Un)mark all"),
+                 ("Letters", "Quick search (configurable)"), ("Esc", "Clear command line / close filter"),
+                 ("Double-click tab bar", "New tab / close tab"), ("Middle-click tab", "Close tab"),
+                 ("Lister: 1/2/3/4", "Text / binary / hex / image"), ("Lister: N / P", "Next / previous file"),
+                 ("Lister: F7 / F3", "Find / find next"), ("Lister: W", "Word wrap")]
         for k, f in rows:
             r = t.rowCount()
             t.insertRow(r)
@@ -2156,9 +2150,8 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def cmd_About(self):
         from .qt import QT6
-        QtWidgets.QMessageBox.about(self, "Über PixelCommander", (
-            "<h2>PixelCommander %s</h2><p>Zwei-Fenster-Dateimanager für Linux nach dem Vorbild von "
-            "Total Commander.</p><p>Python %s, %s %s</p>" % (
+        QtWidgets.QMessageBox.about(self, "About PixelCommander", (
+            "<h2>PixelCommander %s</h2><p>Two-panel file manager for Linux in the style of Total Commander.</p><p>Python %s, %s %s</p>" % (
                 __version__, ".".join(map(str, __import__("sys").version_info[:3])), "PyQt6" if QT6 else "PyQt5",
                 QtCore.PYQT_VERSION_STR)))
 
@@ -2167,9 +2160,9 @@ class PixelCommander(QtWidgets.QMainWindow):
         menu = QtWidgets.QMenu(self)
         e = panel.current_entry()
         if not background and e and not e.is_up:
-            menu.addAction(QtGui.QIcon.fromTheme("document-open"), "Öffnen", panel.open_current)
+            menu.addAction(QtGui.QIcon.fromTheme("document-open"), "Open", panel.open_current)
             if panel.fs.is_local and not e.is_dir:
-                menu.addAction("Öffnen mit…", self.cmd_OpenWith)
+                menu.addAction("Open with…", self.cmd_OpenWith)
             menu.addSeparator()
             for n in ("cm_View", "cm_Edit"):
                 if not e.is_dir or n == "cm_View":
@@ -2209,11 +2202,11 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def closeEvent(self, e):
         if config.get("confirm_exit") and QtWidgets.QMessageBox.question(
-                self, "Beenden", "PixelCommander beenden?") != QtWidgets.QMessageBox.StandardButton.Yes:
+                self, "Exit", "Exit PixelCommander?") != QtWidgets.QMessageBox.StandardButton.Yes:
             e.ignore()
             return
         if fileops._running:
-            if QtWidgets.QMessageBox.question(self, "Beenden", "Es laufen noch Dateioperationen. Trotzdem beenden?") \
+            if QtWidgets.QMessageBox.question(self, "Exit", "File operations are still running. Exit anyway?") \
                     != QtWidgets.QMessageBox.StandardButton.Yes:
                 e.ignore()
                 return
@@ -2237,7 +2230,7 @@ class ButtonBar(QtWidgets.QToolBar):
     """Button bar: accepts dropped files (run with that button / add as new button) and has a context menu."""
 
     def __init__(self, main):
-        super().__init__("Buttonleiste")
+        super().__init__("Button bar")
         self.main = main
         self.setAcceptDrops(True)
         self.cmd_of = {}
@@ -2272,9 +2265,9 @@ class ButtonBar(QtWidgets.QToolBar):
             a = self.actionAt(event_pos(e))
             cmd = self.cmd_of.get(a) if a is not None else None
             if cmd and cmd != "-":
-                self.main.statusBar().showMessage("Loslassen: mit „%s“ ausführen" % (a.text() or cmd), 1000)
+                self.main.statusBar().showMessage("Release: run with “%s”" % (a.text() or cmd), 1000)
             else:
-                self.main.statusBar().showMessage("Loslassen: als neuen Button hinzufügen", 1000)
+                self.main.statusBar().showMessage("Release: add as new button", 1000)
 
     def dropEvent(self, e):
         paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
@@ -2293,14 +2286,14 @@ class ButtonBar(QtWidgets.QToolBar):
         i = self.index_of(a) if a is not None else -1
         menu = QtWidgets.QMenu(self)
         if i >= 0 and self.cmd_of.get(a) != "-":
-            menu.addAction("Button bearbeiten…", lambda: self.main.edit_button(i))
+            menu.addAction("Edit button…", lambda: self.main.edit_button(i))
         if i >= 0:
-            menu.addAction("Entfernen", lambda: self.main.remove_button(i))
-        menu.addAction("Trennlinie einfügen", lambda: self.main.remove_button(i if i >= 0 else len(self.entries),
+            menu.addAction("Remove", lambda: self.main.remove_button(i))
+        menu.addAction("Insert separator", lambda: self.main.remove_button(i if i >= 0 else len(self.entries),
                                                                               sep=True))
         menu.addSeparator()
-        menu.addAction("Buttonleiste konfigurieren…", self.main.cmd_Config)
-        menu.addAction("Tipp: Dateien/Programme hierher ziehen = neuer Button").setEnabled(False)
+        menu.addAction("Configure button bar…", self.main.cmd_Config)
+        menu.addAction("Tip: drag files/programs here = new button").setEnabled(False)
         qexec(menu, self.mapToGlobal(pos))
 
 

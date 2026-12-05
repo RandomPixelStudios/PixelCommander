@@ -13,10 +13,10 @@ trap 'rm -rf "$BUILD"' EXIT
 APP="$BUILD/AppDir"
 mkdir -p "$APP/usr/share/pixelcommander" "$BUILD/dl"
 
-echo "Lade Python…"
+echo "Downloading Python…"
 curl -fsSL -o "$BUILD/dl/python.tar.gz" "$PY_URL"
 tar xzf "$BUILD/dl/python.tar.gz" -C "$APP/usr"
-echo "Installiere PyQt6 + paramiko…"
+echo "Installing PyQt6 + paramiko…"
 "$APP/usr/python/bin/python3" -I -m pip install -q --no-warn-script-location --no-compile PyQt6 paramiko
 # trim: tests, caches, Qt parts PixelCommander doesn't use
 rm -rf "$APP/usr/python/lib/python3.12/test" "$APP/usr/python/include"
@@ -38,11 +38,11 @@ exec "$HERE/usr/python/bin/python3" -I -c 'import sys; sys.path.insert(0, sys.ar
 RUN
 chmod +x "$APP/AppRun"
 
-echo "Lade appimagetool…"
+echo "Downloading appimagetool…"
 curl -fsSL -o "$BUILD/dl/appimagetool" "$TOOL_URL"
 chmod +x "$BUILD/dl/appimagetool"
 mkdir -p dist
 OUT="$PWD/dist/PixelCommander-$VERSION-x86_64.AppImage"
 ARCH=x86_64 "$BUILD/dl/appimagetool" --appimage-extract-and-run -n "$APP" "$OUT" >/dev/null
 chmod 0755 "$OUT"
-echo "Gebaut: $OUT"
+echo "Built: $OUT"

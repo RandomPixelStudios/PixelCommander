@@ -33,7 +33,7 @@ class UnknownHostKey(SftpError):
         self.host = host
         self.key = key
         fp = key.get_fingerprint().hex(":")
-        super().__init__("Unbekannter Host-Schlüssel für %s (%s %s)" % (host, key.get_name(), fp))
+        super().__init__("Unknown host key for %s (%s %s)" % (host, key.get_name(), fp))
 
 
 def _wrap(fn):
@@ -104,7 +104,7 @@ class SftpFS:
 
     def new_connection(self):
         if paramiko is None:
-            raise SftpError("SFTP benötigt das Python-Modul „paramiko“ (Paket python3-paramiko).")
+            raise SftpError("SFTP needs the Python module “paramiko” (package python3-paramiko).")
         cfg = self._ssh_config()
         client = paramiko.SSHClient()
         client.load_system_host_keys()

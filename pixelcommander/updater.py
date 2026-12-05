@@ -96,14 +96,14 @@ class UpdateButton(QtWidgets.QToolButton):
         self.state = state
         icons = {"new": "software-update-available", "ok": "emblem-ok-symbolic", "error": "dialog-warning"}
         self.setIcon(QtGui.QIcon.fromTheme(icons.get(state, "view-refresh")))
-        self.setText({"idle": "v%s" % __version__, "checking": "Suche Updates…", "ok": "v%s ✓" % __version__,
+        self.setText({"idle": "v%s" % __version__, "checking": "Checking for updates…", "ok": "v%s ✓" % __version__,
                       "error": "v%s" % __version__, "new": "Update: v%s" % text}.get(state, ""))
         self.setStyleSheet("QToolButton { color: white; background: #1f9a4e; border-radius: 4px; padding: 1px 8px;"
                            " font-weight: bold; }" if state == "new" else "")
-        self.setToolTip({"idle": "Nach Updates suchen", "checking": "Verbindung zu GitHub…",
-                         "ok": "PixelCommander ist aktuell – klicken zum erneut Prüfen",
-                         "error": "Update-Prüfung fehlgeschlagen: %s\nKlicken zum erneut Prüfen" % text,
-                         "new": "Neue Version verfügbar – klicken für Details"}.get(state, ""))
+        self.setToolTip({"idle": "Check for updates", "checking": "Connecting to GitHub…",
+                         "ok": "PixelCommander is up to date – click to check again",
+                         "error": "Update check failed: %s\nClick to check again" % text,
+                         "new": "New version available – click for details"}.get(state, ""))
         # QMenuBar only lays out its corner widget on resize
         self.adjustSize()
         mb = self.parentWidget()
@@ -123,7 +123,7 @@ class UpdateButton(QtWidgets.QToolButton):
         if rel is None:
             self._state("error", err)
             if self.manual:
-                QtWidgets.QMessageBox.warning(self.window(), "Update", "Update-Prüfung fehlgeschlagen:\n%s" % err)
+                QtWidgets.QMessageBox.warning(self.window(), "Update", "Update check failed:\n%s" % err)
             return
         if parse_version(rel["version"]) > parse_version(__version__):
             self.release = rel
@@ -134,7 +134,7 @@ class UpdateButton(QtWidgets.QToolButton):
             self._state("ok")
             if self.manual:
                 QtWidgets.QMessageBox.information(self.window(), "Update",
-                                                  "PixelCommander %s ist die neueste Version." % __version__)
+                                                  "PixelCommander %s is the latest version." % __version__)
 
     def on_click(self):
         if self.state == "new":
@@ -146,15 +146,15 @@ class UpdateButton(QtWidgets.QToolButton):
     def show_dialog(self):
         rel = self.release
         box = QtWidgets.QMessageBox(self.window())
-        box.setWindowTitle("Update verfügbar")
+        box.setWindowTitle("Update available")
         box.setIcon(QtWidgets.QMessageBox.Icon.Information)
-        box.setText("<b>PixelCommander %s</b> ist verfügbar (installiert: %s)." % (rel["version"], __version__))
+        box.setText("<b>PixelCommander %s</b> is available (installed: %s)." % (rel["version"], __version__))
         box.setInformativeText(rel["notes"][:1500])
         can_install = bool(rel["pkg"]) and shutil.which("pkexec")
-        inst = box.addButton("Herunterladen && installieren", QtWidgets.QMessageBox.ButtonRole.AcceptRole) \
+        inst = box.addButton("Download && install", QtWidgets.QMessageBox.ButtonRole.AcceptRole) \
             if can_install else None
-        page = box.addButton("Release-Seite öffnen", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-        box.addButton("Später", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        page = box.addButton("Open release page", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Later", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         qexec(box)
         if inst is not None and box.clickedButton() is inst:
             self.download(rel["pkg"])
@@ -162,7 +162,7 @@ class UpdateButton(QtWidgets.QToolButton):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl(rel["url"]))
 
     def download(self, url):
-        dlg = QtWidgets.QProgressDialog("Lade Update herunter…", "Abbrechen", 0, 100, self.window())
+        dlg = QtWidgets.QProgressDialog("Downloading update…", "Cancel", 0, 100, self.window())
         dlg.setWindowTitle("Update")
         dlg.setMinimumDuration(0)
         t = DownloadThread(url, self)
@@ -173,7 +173,7 @@ class UpdateButton(QtWidgets.QToolButton):
             if dlg.wasCanceled():
                 return
             if err:
-                QtWidgets.QMessageBox.warning(self.window(), "Update", "Download fehlgeschlagen:\n%s" % err)
+                QtWidgets.QMessageBox.warning(self.window(), "Update", "Download failed:\n%s" % err)
                 return
             self.install(path)
         t.done.connect(finished)
@@ -187,11 +187,11 @@ class UpdateButton(QtWidgets.QToolButton):
         def finished(code, _status):
             if code == 0:
                 QtWidgets.QMessageBox.information(self.window(), "Update",
-                                                  "Update installiert. Bitte PixelCommander neu starten.")
+                                                  "Update installed. Please restart PixelCommander.")
                 self._state("ok")
             else:
                 out = bytes(proc.readAllStandardError()).decode("utf-8", "replace")
                 QtWidgets.QMessageBox.warning(self.window(), "Update",
-                                              "Installation fehlgeschlagen (Code %d):\n%s" % (code, out[-1500:]))
+                                              "Installation failed (code %d):\n%s" % (code, out[-1500:]))
         proc.finished.connect(finished)
         proc.start("pkexec", package_manager()[1] + [path])

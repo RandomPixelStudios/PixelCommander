@@ -74,7 +74,7 @@ class SearchThread(QtCore.QThread):
                 if depth_limit is not None and depth >= depth_limit:
                     dirs[:] = []
                 if time.monotonic() - t0 > 0.15:
-                    self.status.emit("Durchsuche: " + root)
+                    self.status.emit("Searching: " + root)
                     t0 = time.monotonic()
                 if not p["files_only"] and not p["text_rx"] and not p["hex"]:
                     for d in dirs:
@@ -125,14 +125,14 @@ class SearchThread(QtCore.QThread):
                                 if m and mask.match(os.path.basename(m)):
                                     self.found.emit(full + "/" + m)
                                     count += 1
-        self.status.emit("%d Treffer" % count)
+        self.status.emit("%d matches" % count)
 
 
 class SearchDialog(QtWidgets.QDialog):
     def __init__(self, main, start_dir, selection=None):
         super().__init__(main)
         self.main = main
-        self.setWindowTitle("Dateien suchen")
+        self.setWindowTitle("Find files")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.thread = None
         lay = QtWidgets.QVBoxLayout(self)
@@ -144,78 +144,78 @@ class SearchDialog(QtWidgets.QDialog):
         self.mask = QtWidgets.QComboBox()
         self.mask.setEditable(True)
         self.mask.addItems(["*"] + [h for h in config.get("search_history", []) if h != "*"])
-        self.mask.setToolTip("Mehrere Masken mit Leerzeichen oder ; trennen. Nach | ausschließen, z.B. *.txt | *.bak")
-        f.addRow("Suchen nach:", self.mask)
+        self.mask.setToolTip("Separate several masks with spaces or ;. Exclude after |, e.g. *.txt | *.bak")
+        f.addRow("Search for:", self.mask)
         row = QtWidgets.QHBoxLayout()
         self.start = QtWidgets.QLineEdit(start_dir)
-        self.start.setToolTip("Mehrere Startverzeichnisse mit ; trennen")
+        self.start.setToolTip("Separate several start folders with ;")
         pick = QtWidgets.QToolButton()
         pick.setText("…")
         pick.clicked.connect(self._pick_dir)
         row.addWidget(self.start)
         row.addWidget(pick)
-        f.addRow("Suchen in:", row)
+        f.addRow("Search in:", row)
         if selection:
-            sel_btn = QtWidgets.QPushButton("Nur markierte Verzeichnisse (%d)" % len(selection))
+            sel_btn = QtWidgets.QPushButton("Marked folders only (%d)" % len(selection))
             sel_btn.clicked.connect(lambda: self.start.setText(";".join(selection)))
             f.addRow("", sel_btn)
         self.depth = QtWidgets.QComboBox()
-        self.depth.addItems(["alle (unbegrenzt)", "nur aktuelles Verzeichnis"] +
-                            ["%d Ebene(n)" % i for i in range(1, 10)])
-        f.addRow("Unterverzeichnisse:", self.depth)
-        self.regex_name = QtWidgets.QCheckBox("Regulärer Ausdruck im Dateinamen")
+        self.depth.addItems(["all (unlimited)", "current folder only"] +
+                            ["%d level(s)" % i for i in range(1, 10)])
+        f.addRow("Subfolders:", self.depth)
+        self.regex_name = QtWidgets.QCheckBox("Regular expression in file name")
         f.addRow(self.regex_name)
-        self.archives = QtWidgets.QCheckBox("Auch in Archiven suchen")
+        self.archives = QtWidgets.QCheckBox("Search in archives too")
         f.addRow(self.archives)
-        self.hidden = QtWidgets.QCheckBox("Versteckte Dateien/Verzeichnisse durchsuchen")
+        self.hidden = QtWidgets.QCheckBox("Search hidden files/folders")
         self.hidden.setChecked(True)
         f.addRow(self.hidden)
-        self.follow = QtWidgets.QCheckBox("Symbolischen Links folgen")
+        self.follow = QtWidgets.QCheckBox("Follow symbolic links")
         f.addRow(self.follow)
-        tg = QtWidgets.QGroupBox("Text suchen")
+        tg = QtWidgets.QGroupBox("Find text")
         tg.setCheckable(True)
         tg.setChecked(False)
         tf = QtWidgets.QFormLayout(tg)
         self.text = QtWidgets.QLineEdit()
         tf.addRow("Text:", self.text)
-        self.case = QtWidgets.QCheckBox("Groß-/Kleinschreibung")
-        self.words = QtWidgets.QCheckBox("Nur ganze Wörter")
-        self.regex = QtWidgets.QCheckBox("Regulärer Ausdruck")
-        self.hex = QtWidgets.QCheckBox("Hex (z.B. 50 4B 03 04)")
-        self.notc = QtWidgets.QCheckBox("Dateien OHNE diesen Text")
+        self.case = QtWidgets.QCheckBox("Case sensitive")
+        self.words = QtWidgets.QCheckBox("Whole words only")
+        self.regex = QtWidgets.QCheckBox("Regular expression")
+        self.hex = QtWidgets.QCheckBox("Hex (e.g. 50 4B 03 04)")
+        self.notc = QtWidgets.QCheckBox("Files WITHOUT this text")
         self.enc = QtWidgets.QComboBox()
         self.enc.addItems(["utf-8", "latin-1", "cp1252", "utf-16", "ascii"])
         for w in (self.case, self.words, self.regex, self.hex, self.notc):
             tf.addRow(w)
-        tf.addRow("Zeichensatz:", self.enc)
+        tf.addRow("Encoding:", self.enc)
         self.text_group = tg
         f.addRow(tg)
-        tabs.addTab(g, "Allgemein")
+        tabs.addTab(g, "General")
 
         a = QtWidgets.QWidget()
         af = QtWidgets.QFormLayout(a)
-        self.date_on = QtWidgets.QCheckBox("Datum zwischen")
+        self.date_on = QtWidgets.QCheckBox("Date between")
         self.date_from = QtWidgets.QDateEdit(QtCore.QDate.currentDate().addMonths(-1))
         self.date_to = QtWidgets.QDateEdit(QtCore.QDate.currentDate())
         for d in (self.date_from, self.date_to):
             d.setCalendarPopup(True)
-            d.setDisplayFormat("dd.MM.yyyy")
+            d.setDisplayFormat("yyyy-MM-dd")
         dr = QtWidgets.QHBoxLayout()
         dr.addWidget(self.date_from)
-        dr.addWidget(QtWidgets.QLabel("und"))
+        dr.addWidget(QtWidgets.QLabel("and"))
         dr.addWidget(self.date_to)
         af.addRow(self.date_on, dr)
-        self.age_on = QtWidgets.QCheckBox("Nicht älter als")
+        self.age_on = QtWidgets.QCheckBox("Not older than")
         self.age_val = QtWidgets.QSpinBox()
         self.age_val.setRange(1, 100000)
         self.age_unit = QtWidgets.QComboBox()
-        self.age_unit.addItems(["Minuten", "Stunden", "Tage", "Wochen", "Monate", "Jahre"])
+        self.age_unit.addItems(["Minutes", "Hours", "Days", "Weeks", "Months", "Years"])
         self.age_unit.setCurrentIndex(2)
         ar = QtWidgets.QHBoxLayout()
         ar.addWidget(self.age_val)
         ar.addWidget(self.age_unit)
         af.addRow(self.age_on, ar)
-        self.size_on = QtWidgets.QCheckBox("Dateigröße")
+        self.size_on = QtWidgets.QCheckBox("File size")
         self.size_op = QtWidgets.QComboBox()
         self.size_op.addItems([">=", "<=", "="])
         self.size_val = QtWidgets.QDoubleSpinBox()
@@ -227,12 +227,12 @@ class SearchDialog(QtWidgets.QDialog):
             sr.addWidget(w)
         af.addRow(self.size_on, sr)
         self.kind = QtWidgets.QComboBox()
-        self.kind.addItems(["Dateien und Verzeichnisse", "Nur Dateien", "Nur Verzeichnisse"])
-        af.addRow("Suchen nach:", self.kind)
+        self.kind.addItems(["Files and folders", "Files only", "Folders only"])
+        af.addRow("Search for:", self.kind)
         self.excl = QtWidgets.QLineEdit()
-        self.excl.setPlaceholderText("z.B. .git node_modules __pycache__")
-        af.addRow("Verzeichnisse überspringen:", self.excl)
-        tabs.addTab(a, "Erweitert")
+        self.excl.setPlaceholderText("e.g. .git node_modules __pycache__")
+        af.addRow("Skip folders:", self.excl)
+        tabs.addTab(a, "Advanced")
 
         self.results = QtWidgets.QListWidget()
         self.results.itemDoubleClicked.connect(lambda _i: self.goto_file())
@@ -240,20 +240,20 @@ class SearchDialog(QtWidgets.QDialog):
         self.status = QtWidgets.QLabel()
         lay.addWidget(self.status)
         row = QtWidgets.QHBoxLayout()
-        self.start_btn = QtWidgets.QPushButton("Suche starten")
+        self.start_btn = QtWidgets.QPushButton("Start search")
         self.start_btn.setDefault(True)
         self.start_btn.clicked.connect(self.start_search)
-        self.stop_btn = QtWidgets.QPushButton("Abbrechen")
+        self.stop_btn = QtWidgets.QPushButton("Cancel")
         self.stop_btn.clicked.connect(self.stop_search)
         self.stop_btn.setEnabled(False)
-        view_btn = QtWidgets.QPushButton("Ansehen (F3)")
+        view_btn = QtWidgets.QPushButton("View (F3)")
         view_btn.clicked.connect(self.view_file)
-        goto_btn = QtWidgets.QPushButton("Gehe zu Datei")
+        goto_btn = QtWidgets.QPushButton("Go to file")
         goto_btn.clicked.connect(self.goto_file)
-        feed_btn = QtWidgets.QPushButton("In Liste ausgeben")
-        feed_btn.setToolTip("Suchergebnisse im Dateifenster anzeigen (Feed to listbox)")
+        feed_btn = QtWidgets.QPushButton("Feed to list")
+        feed_btn.setToolTip("Show search results in the file panel (feed to listbox)")
         feed_btn.clicked.connect(self.feed)
-        new_btn = QtWidgets.QPushButton("Neue Suche")
+        new_btn = QtWidgets.QPushButton("New search")
         new_btn.clicked.connect(lambda: (self.results.clear(), self.status.clear()))
         for b in (self.start_btn, self.stop_btn, new_btn, view_btn, goto_btn, feed_btn):
             row.addWidget(b)
@@ -263,7 +263,7 @@ class SearchDialog(QtWidgets.QDialog):
         self.mask.lineEdit().selectAll()
 
     def _pick_dir(self):
-        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Startverzeichnis", self.start.text())
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Start folder", self.start.text())
         if d:
             self.start.setText(d)
 
@@ -314,7 +314,7 @@ class SearchDialog(QtWidgets.QDialog):
         try:
             p = self.params()
         except (re.error, ValueError) as ex:
-            QtWidgets.QMessageBox.warning(self, "Suche", "Ungültiger Suchausdruck: %s" % ex)
+            QtWidgets.QMessageBox.warning(self, "Search", "Invalid search expression: %s" % ex)
             return
         config.push_history("search_history", self.mask.currentText().strip())
         self.results.clear()
@@ -335,7 +335,7 @@ class SearchDialog(QtWidgets.QDialog):
         if self.results.count():
             self.results.setCurrentRow(0)
             self.results.setFocus()
-        self.status.setText("Fertig – %d Treffer" % self.results.count())
+        self.status.setText("Done – %d matches" % self.results.count())
 
     def stop_search(self):
         if self.thread and self.thread.isRunning():
@@ -366,7 +366,7 @@ class SearchDialog(QtWidgets.QDialog):
             return
         roots = [r.strip() for r in self.start.text().split(";") if r.strip()]
         base = os.path.expanduser(roots[0]) if len(roots) == 1 else "/"
-        fs = vfs.ResultFS(paths, base, "Suchergebnisse")
+        fs = vfs.ResultFS(paths, base, "Search results")
         loc = vfs.register_results(fs)
         panel = self.main.active_panel()
         panel.set_location(loc)

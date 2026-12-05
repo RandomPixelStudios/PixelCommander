@@ -7,9 +7,7 @@ from .config import config
 from .qt import QtCore, QtWidgets, Qt
 from .utils import split_ext
 
-HELP = ("[N] Name  [N2-5] Zeichen 2–5  [N-3] die letzten 3  [E] Erweiterung  [C] Zähler  "
-        "[P] Elternverzeichnis  [Y] [M] [D] Datum  [h] [m] [s] Zeit  [d] JJJJMMTT  [t] hhmmss  "
-        "[U] ab hier GROSS  [L] klein  [F] Erster Buchstabe groß  [n] wie Original")
+HELP = ("[N] name  [N2-5] characters 2–5  [N-3] the last 3  [E] extension  [C] counter  [P] parent folder  [Y] [M] [D] date  [h] [m] [s] time  [d] YYYYMMDD  [t] hhmmss  [U] UPPER from here  [L] lower  [F] First letter upper  [n] as original")
 
 
 def _slice(s, spec):
@@ -102,13 +100,13 @@ class MultiRenameDialog(QtWidgets.QDialog):
 
     def __init__(self, entries, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Mehrfach-Umbenennen")
+        self.setWindowTitle("Multi-rename")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.entries = [e for e in entries if not e.is_up and e.path]
         lay = QtWidgets.QVBoxLayout(self)
         top = QtWidgets.QGridLayout()
 
-        mg = QtWidgets.QGroupBox("Umbenennungsmaske: Dateiname")
+        mg = QtWidgets.QGroupBox("Rename mask: file name")
         ml = QtWidgets.QVBoxLayout(mg)
         self.name_mask = QtWidgets.QComboBox()
         self.name_mask.setEditable(True)
@@ -123,37 +121,37 @@ class MultiRenameDialog(QtWidgets.QDialog):
         ml.addLayout(br)
         top.addWidget(mg, 0, 0)
 
-        eg = QtWidgets.QGroupBox("Erweiterung")
+        eg = QtWidgets.QGroupBox("Extension")
         el = QtWidgets.QVBoxLayout(eg)
         self.ext_mask = QtWidgets.QLineEdit("[E]")
         el.addWidget(self.ext_mask)
         top.addWidget(eg, 0, 1)
 
-        sg = QtWidgets.QGroupBox("Suchen && Ersetzen")
+        sg = QtWidgets.QGroupBox("Find && replace")
         sl = QtWidgets.QFormLayout(sg)
         self.search = QtWidgets.QLineEdit()
         self.replace = QtWidgets.QLineEdit()
         self.rx = QtWidgets.QCheckBox("RegEx")
-        self.case = QtWidgets.QCheckBox("Groß/klein")
-        self.once = QtWidgets.QCheckBox("Nur 1. Treffer")
-        self.inc_ext = QtWidgets.QCheckBox("inkl. Erweiterung")
-        sl.addRow("Suchen nach:", self.search)
-        sl.addRow("Ersetzen durch:", self.replace)
+        self.case = QtWidgets.QCheckBox("Case")
+        self.once = QtWidgets.QCheckBox("First match only")
+        self.inc_ext = QtWidgets.QCheckBox("incl. extension")
+        sl.addRow("Search for:", self.search)
+        sl.addRow("Replace with:", self.replace)
         r = QtWidgets.QHBoxLayout()
         for w in (self.rx, self.case, self.once, self.inc_ext):
             r.addWidget(w)
         sl.addRow(r)
         top.addWidget(sg, 0, 2)
 
-        cg = QtWidgets.QGroupBox("Groß-/Kleinschreibung")
+        cg = QtWidgets.QGroupBox("Case sensitive")
         cl = QtWidgets.QVBoxLayout(cg)
         self.case_mode = QtWidgets.QComboBox()
-        self.case_mode.addItems(["unverändert", "alles klein", "ALLES GROSS", "Erster Buchstabe groß",
-                                 "Erster Buchstabe Jedes Wortes Groß"])
+        self.case_mode.addItems(["unchanged", "all lower", "ALL UPPER", "First letter upper",
+                                 "First Letter Of Every Word Upper"])
         cl.addWidget(self.case_mode)
         top.addWidget(cg, 1, 0)
 
-        zg = QtWidgets.QGroupBox("Zähler [C]")
+        zg = QtWidgets.QGroupBox("Counter [C]")
         zl = QtWidgets.QFormLayout(zg)
         self.c_start = QtWidgets.QSpinBox()
         self.c_start.setRange(0, 10 ** 8)
@@ -163,9 +161,9 @@ class MultiRenameDialog(QtWidgets.QDialog):
         self.c_step.setValue(1)
         self.c_digits = QtWidgets.QSpinBox()
         self.c_digits.setRange(1, 10)
-        zl.addRow("Beginnen bei:", self.c_start)
-        zl.addRow("Schrittweite:", self.c_step)
-        zl.addRow("Stellen:", self.c_digits)
+        zl.addRow("Start at:", self.c_start)
+        zl.addRow("Step:", self.c_step)
+        zl.addRow("Digits:", self.c_digits)
         top.addWidget(zg, 1, 1)
 
         hg = QtWidgets.QLabel(HELP)
@@ -174,7 +172,7 @@ class MultiRenameDialog(QtWidgets.QDialog):
         lay.addLayout(top)
 
         self.table = QtWidgets.QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Alter Name", "Neuer Name", "Größe", "Datum"])
+        self.table.setHorizontalHeaderLabels(["Old name", "New name", "Size", "Date"])
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
@@ -185,10 +183,10 @@ class MultiRenameDialog(QtWidgets.QDialog):
         row.addWidget(self.info, 1)
         self.go = QtWidgets.QPushButton("Start!")
         self.go.clicked.connect(self.execute)
-        self.undo_btn = QtWidgets.QPushButton("Rückgängig")
+        self.undo_btn = QtWidgets.QPushButton("Undo")
         self.undo_btn.setEnabled(bool(MultiRenameDialog.last_undo))
         self.undo_btn.clicked.connect(self.undo)
-        close = QtWidgets.QPushButton("Schließen")
+        close = QtWidgets.QPushButton("Close")
         close.clicked.connect(self.accept)
         for b in (self.go, self.undo_btn, close):
             row.addWidget(b)
@@ -269,7 +267,7 @@ class MultiRenameDialog(QtWidgets.QDialog):
             di = QtWidgets.QTableWidgetItem(format_time(e.mtime))
             di.setFlags(di.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(r, 3, di)
-        self.info.setText("%d Datei(en)%s" % (len(names), " – Achtung: doppelte Namen!" if dupes else ""))
+        self.info.setText("%d file(s)%s" % (len(names), " – Warning: duplicate names!" if dupes else ""))
 
     def execute(self):
         config.push_history("rename_history", self.name_mask.currentText())
@@ -283,7 +281,7 @@ class MultiRenameDialog(QtWidgets.QDialog):
             return
         targets = [d for _s, d in pairs]
         if len(set(targets)) != len(targets):
-            QtWidgets.QMessageBox.warning(self, "Umbenennen", "Mehrere Dateien würden denselben Namen bekommen.")
+            QtWidgets.QMessageBox.warning(self, "Rename", "Several files would get the same name.")
             return
         sources = {s for s, _d in pairs}
         # two-phase rename to allow swaps (a->b, b->a)
@@ -292,7 +290,7 @@ class MultiRenameDialog(QtWidgets.QDialog):
         done = []
         for s, d in pairs:
             if os.path.lexists(d) and d not in sources:
-                errors.append("%s existiert bereits" % os.path.basename(d))
+                errors.append("%s already exists" % os.path.basename(d))
                 continue
             t = s + ".__sc_tmp__%d" % os.getpid()
             try:
@@ -310,7 +308,7 @@ class MultiRenameDialog(QtWidgets.QDialog):
         MultiRenameDialog.last_undo = done
         self.undo_btn.setEnabled(bool(done))
         if errors:
-            QtWidgets.QMessageBox.warning(self, "Umbenennen", "\n".join(errors[:30]))
+            QtWidgets.QMessageBox.warning(self, "Rename", "\n".join(errors[:30]))
         # update entries for further renames
         mapping = dict(done)
         for e in self.entries:
@@ -318,7 +316,7 @@ class MultiRenameDialog(QtWidgets.QDialog):
                 e.path = mapping[e.path]
                 e.name = os.path.basename(e.path)
         self.preview()
-        self.info.setText("%d Datei(en) umbenannt" % len(done))
+        self.info.setText("%d file(s) renamed" % len(done))
 
     def undo(self):
         done = MultiRenameDialog.last_undo
@@ -338,4 +336,4 @@ class MultiRenameDialog(QtWidgets.QDialog):
                 e.name = os.path.basename(e.path)
         self.preview()
         if errors:
-            QtWidgets.QMessageBox.warning(self, "Rückgängig", "\n".join(errors))
+            QtWidgets.QMessageBox.warning(self, "Undo", "\n".join(errors))

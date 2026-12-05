@@ -199,7 +199,7 @@ class ImageViewer(QtWidgets.QMainWindow):
         if img is not None:
             self._show(img)
         else:
-            self.status.setText("Lade %s …" % os.path.basename(cur))
+            self.status.setText("Loading %s …" % os.path.basename(cur))
             self._request(cur)
         for k in keep:
             self._request(k)
@@ -215,12 +215,12 @@ class ImageViewer(QtWidgets.QMainWindow):
         path = self.files[self.index]
         if img.isNull():
             self.canvas.set_pixmap(None)
-            self.status.setText("Kann nicht angezeigt werden: %s" % path)
+            self.status.setText("Cannot display: %s" % path)
             return
         if self.rotation:
             img = img.transformed(QtGui.QTransform().rotate(self.rotation), Qt.TransformationMode.SmoothTransformation)
         self.canvas.set_pixmap(QtGui.QPixmap.fromImage(img))
-        self.setWindowTitle("%s – Bildbetrachter" % os.path.basename(path))
+        self.setWindowTitle("%s – Image viewer" % os.path.basename(path))
         self._update_status()
 
     def _update_status(self):
@@ -230,8 +230,8 @@ class ImageViewer(QtWidgets.QMainWindow):
             size = human_size(os.path.getsize(path))
         except OSError:
             size = "?"
-        zoom = "Einpassen" if self.canvas.fit else "%d %%" % round(self.canvas.eff_scale() * 100)
-        extra = "  ·  Diashow" if self.slideshow.isActive() else ""
+        zoom = "Fit" if self.canvas.fit else "%d %%" % round(self.canvas.eff_scale() * 100)
+        extra = "  ·  Slideshow" if self.slideshow.isActive() else ""
         self.status.setText("%d / %d   %s   %d × %d   %s   %s%s" % (
             self.index + 1, len(self.files), os.path.basename(path),
             pm.width() if pm else 0, pm.height() if pm else 0, size, zoom, extra))
@@ -266,18 +266,18 @@ class ImageViewer(QtWidgets.QMainWindow):
 
     def toggle_wheel(self):
         self.wheel_navigates = not self.wheel_navigates
-        self.statusBar().showMessage("Mausrad: " + ("Blättern (Strg = Zoom)" if self.wheel_navigates else "Zoom"), 2000)
+        self.statusBar().showMessage("Mouse wheel: " + ("Scroll (Ctrl = zoom)" if self.wheel_navigates else "Zoom"), 2000)
 
     def trash_current(self):
         from .utils import move_to_trash
         path = self.files[self.index]
-        if QtWidgets.QMessageBox.question(self, "Löschen", "In den Papierkorb verschieben?\n%s" % path) != \
+        if QtWidgets.QMessageBox.question(self, "Delete", "Move to trash?\n%s" % path) != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return
         try:
             move_to_trash(path)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Löschen", str(ex))
+            QtWidgets.QMessageBox.warning(self, "Delete", str(ex))
             return
         self.cache.pop(path, None)
         del self.files[self.index]

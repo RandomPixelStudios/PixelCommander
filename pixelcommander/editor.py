@@ -189,16 +189,16 @@ class FindBar(QtWidgets.QWidget):
         lay = QtWidgets.QGridLayout(self)
         lay.setContentsMargins(4, 2, 4, 2)
         self.find = QtWidgets.QLineEdit()
-        self.find.setPlaceholderText("Suchen")
+        self.find.setPlaceholderText("Find")
         self.repl = QtWidgets.QLineEdit()
-        self.repl.setPlaceholderText("Ersetzen durch")
-        self.case = QtWidgets.QCheckBox("Groß/klein")
+        self.repl.setPlaceholderText("Replace with")
+        self.case = QtWidgets.QCheckBox("Case")
         self.rx = QtWidgets.QCheckBox("RegEx")
-        self.words = QtWidgets.QCheckBox("Ganze Wörter")
-        nxt = QtWidgets.QPushButton("Weiter (F3)")
-        prv = QtWidgets.QPushButton("Zurück")
-        rep = QtWidgets.QPushButton("Ersetzen")
-        rall = QtWidgets.QPushButton("Alle ersetzen")
+        self.words = QtWidgets.QCheckBox("Whole words")
+        nxt = QtWidgets.QPushButton("Next (F3)")
+        prv = QtWidgets.QPushButton("Back")
+        rep = QtWidgets.QPushButton("Replace")
+        rall = QtWidgets.QPushButton("Replace all")
         close = QtWidgets.QToolButton()
         close.setText("✕")
         close.setAutoRaise(True)
@@ -302,65 +302,65 @@ class Editor(QtWidgets.QMainWindow):
 
     def _build_menu(self):
         mb = self.menuBar()
-        m = mb.addMenu("&Datei")
-        self._act(m, "&Neu", self.new_file, "Ctrl+N")
-        self._act(m, "Ö&ffnen…", self.open_dialog, "Ctrl+O")
-        self._act(m, "&Speichern", self.save, "Ctrl+S")
-        self._act(m, "Speichern &unter…", self.save_as, "Ctrl+Shift+S")
-        self._act(m, "Neu &laden", self.reload, "Ctrl+R")
+        m = mb.addMenu("&File")
+        self._act(m, "&New", self.new_file, "Ctrl+N")
+        self._act(m, "&Open…", self.open_dialog, "Ctrl+O")
+        self._act(m, "&Save", self.save, "Ctrl+S")
+        self._act(m, "Save &as…", self.save_as, "Ctrl+Shift+S")
+        self._act(m, "&Reload", self.reload, "Ctrl+R")
         m.addSeparator()
-        self._act(m, "&Schließen", self.close, "Esc")
-        e = mb.addMenu("&Bearbeiten")
-        self._act(e, "Rückgängig", self.edit.undo, "Ctrl+Z")
-        self._act(e, "Wiederherstellen", self.edit.redo, "Ctrl+Y")
+        self._act(m, "&Close", self.close, "Esc")
+        e = mb.addMenu("&Edit")
+        self._act(e, "Undo", self.edit.undo, "Ctrl+Z")
+        self._act(e, "Restore", self.edit.redo, "Ctrl+Y")
         e.addSeparator()
-        self._act(e, "Ausschneiden", self.edit.cut, "Ctrl+X")
-        self._act(e, "Kopieren", self.edit.copy, "Ctrl+C")
-        self._act(e, "Einfügen", self.edit.paste, "Ctrl+V")
-        self._act(e, "Alles markieren", self.edit.selectAll, "Ctrl+A")
+        self._act(e, "Cut", self.edit.cut, "Ctrl+X")
+        self._act(e, "Copy", self.edit.copy, "Ctrl+C")
+        self._act(e, "Paste", self.edit.paste, "Ctrl+V")
+        self._act(e, "Select all", self.edit.selectAll, "Ctrl+A")
         e.addSeparator()
-        self._act(e, "&Suchen…", lambda: self.findbar.open(False), "Ctrl+F")
-        self._act(e, "&Ersetzen…", lambda: self.findbar.open(True), "Ctrl+H")
-        self._act(e, "Weitersuchen", lambda: self.find_next(), "F3")
-        self._act(e, "Rückwärts suchen", lambda: self.find_next(backward=True), "Shift+F3")
-        self._act(e, "&Gehe zu Zeile…", self.goto_line, "Ctrl+G")
+        self._act(e, "&Find…", lambda: self.findbar.open(False), "Ctrl+F")
+        self._act(e, "&Replace…", lambda: self.findbar.open(True), "Ctrl+H")
+        self._act(e, "Find next", lambda: self.find_next(), "F3")
+        self._act(e, "Search backwards", lambda: self.find_next(backward=True), "Shift+F3")
+        self._act(e, "&Go to line…", self.goto_line, "Ctrl+G")
         e.addSeparator()
-        self._act(e, "Zeile duplizieren", self.dup_line, "Ctrl+D")
-        self._act(e, "Zeile löschen", self.del_line, "Ctrl+Shift+K")
-        self._act(e, "Auswahl GROSS", lambda: self.transform(str.upper), "Ctrl+Shift+U")
-        self._act(e, "Auswahl klein", lambda: self.transform(str.lower), "Ctrl+U")
-        self._act(e, "Datum/Uhrzeit einfügen", lambda: self.edit.insertPlainText(
-            QtCore.QDateTime.currentDateTime().toString("dd.MM.yyyy HH:mm")), "F5")
-        o = mb.addMenu("&Optionen")
-        self.wrap_act = self._act(o, "&Zeilenumbruch", self.toggle_wrap, "Alt+Z", True, bool(config.get("editor_wrap")))
-        self._act(o, "Zeilen&nummern", self.edit.set_show_numbers, None, True, self.edit.show_numbers)
+        self._act(e, "Duplicate line", self.dup_line, "Ctrl+D")
+        self._act(e, "Delete line", self.del_line, "Ctrl+Shift+K")
+        self._act(e, "Selection UPPER", lambda: self.transform(str.upper), "Ctrl+Shift+U")
+        self._act(e, "Selection lowercase", lambda: self.transform(str.lower), "Ctrl+U")
+        self._act(e, "Insert date/time", lambda: self.edit.insertPlainText(
+            QtCore.QDateTime.currentDateTime().toString("yyyy-MM-dd HH:mm")), "F5")
+        o = mb.addMenu("&Options")
+        self.wrap_act = self._act(o, "&Word wrap", self.toggle_wrap, "Alt+Z", True, bool(config.get("editor_wrap")))
+        self._act(o, "Line &numbers", self.edit.set_show_numbers, None, True, self.edit.show_numbers)
         o.addSeparator()
-        enc = o.addMenu("Zeichensatz (Speichern)")
+        enc = o.addMenu("Encoding (save)")
         self.enc_group = QActionGroup(self)
         self.enc_actions = {}
         for n in ENCODINGS:
             a = self._act(enc, n, lambda _c=False, n=n: self.set_encoding(n), None, True)
             self.enc_group.addAction(a)
             self.enc_actions[n] = a
-        renc = o.addMenu("Neu laden mit Zeichensatz")
+        renc = o.addMenu("Reload with encoding")
         for n in ENCODINGS:
             self._act(renc, n, lambda _c=False, n=n: self.reload(n))
-        nl = o.addMenu("Zeilenende")
+        nl = o.addMenu("Line ending")
         g = QActionGroup(self)
         self.lf_act = self._act(nl, "LF (Linux)", lambda: self.set_newline("\n"), None, True, True)
         self.crlf_act = self._act(nl, "CRLF (Windows)", lambda: self.set_newline("\r\n"), None, True)
         g.addAction(self.lf_act)
         g.addAction(self.crlf_act)
-        tw = o.addMenu("Tabulatorbreite")
+        tw = o.addMenu("Tab width")
         g2 = QActionGroup(self)
         for n in (2, 4, 8):
             a = self._act(tw, str(n), lambda _c=False, n=n: self.edit.set_tab_width(n), None, True,
                           n == int(config.get("editor_tab_width", 4)))
             g2.addAction(a)
         o.addSeparator()
-        self._act(o, "Schrift größer", lambda: self.zoom(1), "Ctrl++")
-        self._act(o, "Schrift kleiner", lambda: self.zoom(-1), "Ctrl+-")
-        self._act(o, "Schrift…", self.pick_font)
+        self._act(o, "Larger font", lambda: self.zoom(1), "Ctrl++")
+        self._act(o, "Smaller font", lambda: self.zoom(-1), "Ctrl+-")
+        self._act(o, "Font…", self.pick_font)
 
     # ------------------------------------------------------------ file handling
     def load(self, path, encoding=None):
@@ -371,10 +371,10 @@ class Editor(QtWidgets.QMainWindow):
                     text = fh.read().decode(encoding, errors="replace").replace("\r\n", "\n")
                 enc = encoding
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Editor", "Datei kann nicht geöffnet werden:\n%s" % ex)
+            QtWidgets.QMessageBox.warning(self, "Editor", "Cannot open file:\n%s" % ex)
             return False
         if binary and not encoding and QtWidgets.QMessageBox.question(
-                self, "Editor", "Die Datei scheint binär zu sein. Trotzdem bearbeiten?") != \
+                self, "Editor", "The file seems to be binary. Edit anyway?") != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return False
         self.path = os.path.abspath(path)
@@ -393,7 +393,7 @@ class Editor(QtWidgets.QMainWindow):
         if not self.edit.document().isModified():
             return True
         r = QtWidgets.QMessageBox.question(
-            self, "Editor", "„%s“ wurde geändert. Speichern?" % (os.path.basename(self.path) if self.path else "Neu"),
+            self, "Editor", "“%s” was modified. Save?" % (os.path.basename(self.path) if self.path else "New"),
             QtWidgets.QMessageBox.StandardButton.Save | QtWidgets.QMessageBox.StandardButton.Discard |
             QtWidgets.QMessageBox.StandardButton.Cancel)
         if r == QtWidgets.QMessageBox.StandardButton.Save:
@@ -410,7 +410,7 @@ class Editor(QtWidgets.QMainWindow):
         self.update_title()
 
     def open_dialog(self):
-        p, _f = QtWidgets.QFileDialog.getOpenFileName(self, "Öffnen", os.path.dirname(self.path or os.getcwd()))
+        p, _f = QtWidgets.QFileDialog.getOpenFileName(self, "Open", os.path.dirname(self.path or os.getcwd()))
         if p:
             self.open_path(p)
 
@@ -424,14 +424,14 @@ class Editor(QtWidgets.QMainWindow):
         try:
             write_text(self.path, self.edit.toPlainText(), self.encoding, self.newline)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Speichern", str(ex))
+            QtWidgets.QMessageBox.warning(self, "Save", str(ex))
             return False
         self.edit.document().setModified(False)
-        self.statusBar().showMessage("Gespeichert", 2000)
+        self.statusBar().showMessage("Saved", 2000)
         return True
 
     def save_as(self):
-        p, _f = QtWidgets.QFileDialog.getSaveFileName(self, "Speichern unter", self.path or os.getcwd())
+        p, _f = QtWidgets.QFileDialog.getSaveFileName(self, "Save as", self.path or os.getcwd())
         if not p:
             return False
         self.path = p
@@ -467,7 +467,7 @@ class Editor(QtWidgets.QMainWindow):
         else:
             m = rx.search(text, cur.selectionEnd()) or rx.search(text, 0)
         if m is None:
-            self.statusBar().showMessage("„%s“ nicht gefunden" % self.findbar.find.text(), 3000)
+            self.statusBar().showMessage("“%s” not found" % self.findbar.find.text(), 3000)
             return False
         c = self.edit.textCursor()
         c.setPosition(m.start())
@@ -500,10 +500,10 @@ class Editor(QtWidgets.QMainWindow):
             c.select(QtGui.QTextCursor.SelectionType.Document)
             c.insertText(new)
             c.endEditBlock()
-        self.statusBar().showMessage("%d Ersetzung(en)" % n, 3000)
+        self.statusBar().showMessage("%d replacement(s)" % n, 3000)
 
     def goto_line(self):
-        n, ok = QtWidgets.QInputDialog.getInt(self, "Gehe zu Zeile", "Zeile:", self.edit.textCursor().blockNumber() + 1,
+        n, ok = QtWidgets.QInputDialog.getInt(self, "Go to line", "Line:", self.edit.textCursor().blockNumber() + 1,
                                               1, max(1, self.edit.blockCount()))
         if ok:
             c = QtGui.QTextCursor(self.edit.document().findBlockByNumber(n - 1))
@@ -566,9 +566,9 @@ class Editor(QtWidgets.QMainWindow):
             self.edit._update_width()
 
     def update_title(self, *_a):
-        name = os.path.basename(self.path) if self.path else "Unbenannt"
+        name = os.path.basename(self.path) if self.path else "Untitled"
         mod = "*" if self.edit.document().isModified() else ""
-        ro = " [schreibgeschützt]" if self.edit.isReadOnly() else ""
+        ro = " [read-only]" if self.edit.isReadOnly() else ""
         self.setWindowTitle("%s%s%s – PixelCommander Editor" % (mod, name, ro))
 
     def update_status(self):

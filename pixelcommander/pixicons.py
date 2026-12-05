@@ -193,7 +193,7 @@ def _search(g):
 
 def _multirename(g):
     g.rect(2.5, 6, 19, 12, 2)
-    g.text(3.5, 6.5, 12, 11, "Ab", None, 8.5)
+    g.text(3.5, 6.5, 12, 11, "From", None, 8.5)
     g.line(17.5, 8.5, 17.5, 15.5, BLUE, 2)
     g.line(15.8, 8.5, 19.2, 8.5, BLUE, 1.5)
     g.line(15.8, 15.5, 19.2, 15.5, BLUE, 1.5)

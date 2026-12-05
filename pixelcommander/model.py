@@ -7,7 +7,7 @@ from .qt import QtCore, QtGui, Qt, Signal
 from .utils import format_mode, format_size, format_time, icons, natural_key, split_ext, human_size
 
 COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR = range(5)
-HEADERS = ["Name", "Erw.", "Größe", "Datum", "Attr."]
+HEADERS = ["Name", "Ext.", "Size", "Date", "Attr."]
 
 IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico", "tif", "tiff", "xpm", "pbm", "pgm", "ppm"}
 

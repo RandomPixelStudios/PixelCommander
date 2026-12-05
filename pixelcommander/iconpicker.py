@@ -127,14 +127,14 @@ class _IconModel(QtCore.QAbstractListModel):
 class IconPicker(QtWidgets.QDialog):
     def __init__(self, current="", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Symbol auswählen")
+        self.setWindowTitle("Choose icon")
         self.result_icon = current
         lay = QtWidgets.QVBoxLayout(self)
         row = QtWidgets.QHBoxLayout()
         self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText("Symbol suchen, z.B. folder, edit, terminal, archive …")
+        self.search.setPlaceholderText("Search icon, e.g. folder, edit, terminal, archive …")
         self.search.setClearButtonEnabled(True)
-        self.symbolic = QtWidgets.QCheckBox("„-symbolic“-Varianten")
+        self.symbolic = QtWidgets.QCheckBox("“-symbolic” variants")
         row.addWidget(self.search, 1)
         row.addWidget(self.symbolic)
         lay.addLayout(row)
@@ -165,9 +165,9 @@ class IconPicker(QtWidgets.QDialog):
         self.info = QtWidgets.QLabel()
         lay.addWidget(self.info)
         bottom = QtWidgets.QHBoxLayout()
-        file_btn = QtWidgets.QPushButton("Bilddatei wählen…")
+        file_btn = QtWidgets.QPushButton("Choose image file…")
         file_btn.clicked.connect(self.pick_file)
-        none_btn = QtWidgets.QPushButton("Kein Symbol (Textsymbol)")
+        none_btn = QtWidgets.QPushButton("No icon (text icon)")
         none_btn.clicked.connect(self.choose_none)
         bottom.addWidget(file_btn)
         bottom.addWidget(none_btn)
@@ -195,7 +195,7 @@ class IconPicker(QtWidgets.QDialog):
         self._update_info()
 
     def _update_info(self, *_a):
-        self.info.setText("%d Symbole (Themes: %s)" % (self.proxy.rowCount(), ", ".join(_theme_chain()[:4])))
+        self.info.setText("%d icons (themes: %s)" % (self.proxy.rowCount(), ", ".join(_theme_chain()[:4])))
         if self.proxy.rowCount():
             t = self.search.text().strip().lower()
             best = 0
@@ -207,8 +207,8 @@ class IconPicker(QtWidgets.QDialog):
             self.view.scrollTo(self.proxy.index(best, 0))
 
     def pick_file(self):
-        p, _f = QtWidgets.QFileDialog.getOpenFileName(self, "Bilddatei", "/usr/share/icons",
-                                                      "Bilder (*.png *.svg *.svgz *.xpm *.ico *.jpg)")
+        p, _f = QtWidgets.QFileDialog.getOpenFileName(self, "Image file", "/usr/share/icons",
+                                                      "Images (*.png *.svg *.svgz *.xpm *.ico *.jpg)")
         if p:
             self.result_icon = p
             super().accept()

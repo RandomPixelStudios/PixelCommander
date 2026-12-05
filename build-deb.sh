@@ -77,4 +77,4 @@ else
     (cd "$BUILD" && ar rc "$OLDPWD/$OUT" debian-binary control.tar.gz data.tar.gz)
 fi
 chmod 0644 "$OUT"
-echo "Gebaut: $OUT"
+echo "Built: $OUT"

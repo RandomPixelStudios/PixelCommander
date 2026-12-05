@@ -47,4 +47,4 @@ LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname ro
     --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO usr
 LANG=C bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .MTREE .PKGINFO usr | zstd -q -19 -T0 -f -o "$OUT"
 chmod 0644 "$OUT"
-echo "Gebaut: $OUT"
+echo "Built: $OUT"
