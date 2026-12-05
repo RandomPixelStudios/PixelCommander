@@ -14,8 +14,8 @@ REPO = "RandomPixelStudios/PixelCommander"
 
 def package_manager():
     """(release asset suffix, install command) for this system's package manager, or (None, None)."""
-    if os.environ.get("PIXELCOMMANDER_APPIMAGE"):
-        return None, None  # AppImage: no system package; the dialog offers the release page
+    if os.environ.get("PIXELCOMMANDER_APPIMAGE") or os.path.exists("/.flatpak-info"):
+        return None, None  # AppImage / Flatpak: no system package; the dialog offers the release page
     if shutil.which("pacman"):
         return ".pkg.tar.zst", ["pacman", "-U", "--noconfirm"]
     if shutil.which("apt"):

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.randompixelstudios.PixelCommander</id>
+  <name>PixelCommander</name>
+  <summary>Two-panel file manager in the style of Total Commander</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.randompixelstudios">
+    <name>RandomPixelStudios</name>
+  </developer>
+  <description>
+    <p>PixelCommander is an orthodox two-panel file manager for Linux, modelled after Total Commander.</p>
+    <ul>
+      <li>Tabs and a function key bar</li>
+      <li>Internal viewer (Lister) and editor</li>
+      <li>Browse zip and tar archives</li>
+      <li>File search, multi-rename tool, directory comparison and synchronization</li>
+      <li>FTP, FTPS and SFTP connections</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.randompixelstudios.PixelCommander.desktop</launchable>
+  <url type="homepage">https://github.com/RandomPixelStudios/PixelCommander</url>
+  <url type="bugtracker">https://github.com/RandomPixelStudios/PixelCommander/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.8.0" date="2026-12-05">
+      <description>
+        <p>Arch Linux package, AppImage and Flatpak, new app icon.</p>
+      </description>
+    </release>
+  </releases>
+</component>
