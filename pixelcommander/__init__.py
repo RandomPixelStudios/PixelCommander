@@ -1,2 +1,2 @@
 """PixelCommander – a Total Commander style two-panel file manager for Linux."""
-__version__ = "1.7.3"
+__version__ = "1.8.0"

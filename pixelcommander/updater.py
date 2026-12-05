@@ -10,6 +10,17 @@ from . import __version__
 from .qt import QtCore, QtGui, QtWidgets, Signal, qexec
 
 REPO = "RandomPixelStudios/PixelCommander"
+
+
+def package_manager():
+    """(release asset suffix, install command) for this system's package manager, or (None, None)."""
+    if os.environ.get("PIXELCOMMANDER_APPIMAGE"):
+        return None, None  # AppImage: no system package; the dialog offers the release page
+    if shutil.which("pacman"):
+        return ".pkg.tar.zst", ["pacman", "-U", "--noconfirm"]
+    if shutil.which("apt"):
+        return ".deb", ["apt", "install", "-y"]
+    return None, None
 API = "https://api.github.com/repos/%s/releases/latest" % REPO
 RELEASES = "https://github.com/%s/releases" % REPO
 
@@ -31,10 +42,11 @@ class CheckThread(QtCore.QThread):
         try:
             with _get(API) as r:
                 data = json.loads(r.read().decode("utf-8"))
-            deb = next((a["browser_download_url"] for a in data.get("assets", [])
-                        if a.get("name", "").endswith(".deb")), None)
+            suffix = package_manager()[0]
+            pkg = next((a["browser_download_url"] for a in data.get("assets", [])
+                        if suffix and a.get("name", "").endswith(suffix)), None)
             self.done.emit({"version": data.get("tag_name", "").lstrip("vV"), "url": data.get("html_url", RELEASES),
-                            "notes": data.get("body") or "", "deb": deb}, "")
+                            "notes": data.get("body") or "", "pkg": pkg}, "")
         except Exception as ex:  # noqa: BLE001  (offline, rate limit, bad JSON)
             self.done.emit(None, str(ex))
 
@@ -138,14 +150,14 @@ class UpdateButton(QtWidgets.QToolButton):
         box.setIcon(QtWidgets.QMessageBox.Icon.Information)
         box.setText("<b>PixelCommander %s</b> ist verfügbar (installiert: %s)." % (rel["version"], __version__))
         box.setInformativeText(rel["notes"][:1500])
-        can_install = bool(rel["deb"]) and shutil.which("pkexec") and shutil.which("apt")
+        can_install = bool(rel["pkg"]) and shutil.which("pkexec")
         inst = box.addButton("Herunterladen && installieren", QtWidgets.QMessageBox.ButtonRole.AcceptRole) \
             if can_install else None
         page = box.addButton("Release-Seite öffnen", QtWidgets.QMessageBox.ButtonRole.ActionRole)
         box.addButton("Später", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         qexec(box)
         if inst is not None and box.clickedButton() is inst:
-            self.download(rel["deb"])
+            self.download(rel["pkg"])
         elif box.clickedButton() is page:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl(rel["url"]))
 
@@ -182,4 +194,4 @@ class UpdateButton(QtWidgets.QToolButton):
                 QtWidgets.QMessageBox.warning(self.window(), "Update",
                                               "Installation fehlgeschlagen (Code %d):\n%s" % (code, out[-1500:]))
         proc.finished.connect(finished)
-        proc.start("pkexec", ["apt", "install", "-y", path])
+        proc.start("pkexec", package_manager()[1] + [path])
