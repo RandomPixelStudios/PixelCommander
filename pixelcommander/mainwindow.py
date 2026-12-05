@@ -579,8 +579,13 @@ class PixelCommander(QtWidgets.QMainWindow):
     # ------------------------------------------------------------ open / view / edit
     def open_file(self, panel, path):
         if vfs.is_archive_name(path) and vfs.archive_backend(path):
-            if panel.set_location(path):
-                return
+            try:
+                vfs.get_archive_fs(path)  # cached; fails for files the archive tools can't read
+            except vfs.ArchiveError:
+                pass  # not browsable (e.g. unsupported format): open it like any other file
+            else:
+                if panel.set_location(path):
+                    return
         if is_image(path) and config.get("internal_image_viewer", True):
             self.view_image(path, [x.path for x in panel.model.entries if not x.is_dir and x.path])
             return

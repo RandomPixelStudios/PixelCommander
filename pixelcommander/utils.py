@@ -120,6 +120,9 @@ PSEUDO_FS = {"proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2"
              "selinuxfs", "fuse.snapfuse", "nfsd"}
 
 
+IN_FLATPAK = os.path.exists("/.flatpak-info")
+
+
 def list_drives():
     """Return list of (label, path, icon_name)."""
     home = os.path.expanduser("~")
@@ -141,6 +144,10 @@ def list_drives():
             continue
         if mnt.startswith("/run") and not mnt.startswith("/run/media"):
             continue
+        if IN_FLATPAK and not mnt.startswith(("/media/", "/run/media/", "/mnt/")):
+            continue  # the sandbox bind-mounts runtime and host folders; only removable/extra drives are real
+        if not os.path.isdir(mnt):
+            continue  # single files bind-mounted into place
         seen.add(mnt)
         icon = "drive-removable-media" if mnt.startswith(("/media", "/run/media", "/mnt")) else "drive-harddisk"
         if fstype.startswith(("nfs", "cifs", "smb", "sshfs", "fuse.sshfs")):
