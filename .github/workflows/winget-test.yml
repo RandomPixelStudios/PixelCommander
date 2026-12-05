@@ -47,8 +47,10 @@ jobs:
       - name: winget validate
         shell: pwsh
         run: |
-          winget validate --manifest "${{ steps.m.outputs.dir }}"
-          if ($LASTEXITCODE -ne 0) { throw "winget validate failed ($LASTEXITCODE)" }
+          $out = winget validate --manifest "${{ steps.m.outputs.dir }}" | Out-String
+          $out
+          # warnings (e.g. a newer schema header than this client knows) are fine, errors are not
+          if ($out -notmatch "Manifest validation succeeded") { throw "winget validate failed ($LASTEXITCODE)" }
 
       - name: Install, run and uninstall (user + machine scope)
         shell: pwsh
