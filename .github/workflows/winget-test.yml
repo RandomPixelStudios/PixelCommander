@@ -53,7 +53,28 @@ jobs:
           if ($out -notmatch "Manifest validation succeeded") { throw "winget validate failed ($LASTEXITCODE)" }
           $global:LASTEXITCODE = 0
 
+      - name: Direct installer test with the switches winget uses (with log and time limit)
+        shell: pwsh
+        run: |
+          $url = (Select-String -Path "${{ steps.m.outputs.dir }}/*.installer.yaml" -Pattern "InstallerUrl: (.*)").Matches[0].Groups[1].Value
+          Invoke-WebRequest $url -OutFile setup.exe
+          $ok = $true
+          foreach ($sw in "/CURRENTUSER", "/ALLUSERS") {
+            "== $sw"
+            $log = "$PWD\inno$($sw.Trim('/')).log"
+            $p = Start-Process .\setup.exe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART $sw /LOG=`"$log`"" -PassThru
+            if (-not $p.WaitForExit(180000)) {
+              "TIMEOUT - still running after 3 minutes; processes:"
+              Get-Process | Where-Object { $_.ProcessName -match "setup|PixelCommander|is-|unins" } | Format-Table Id, ProcessName, MainWindowTitle -AutoSize | Out-String
+              Get-Process | Where-Object { $_.ProcessName -match "setup|PixelCommander|^is-|unins" } | Stop-Process -Force
+              $ok = $false
+            } else { "exit code: $($p.ExitCode)" }
+            if (Test-Path $log) { Get-Content $log -Tail 40 }
+          }
+          if (-not $ok) { throw "installer hangs" }
+
       - name: Install, run and uninstall (user + machine scope)
+        timeout-minutes: 10
         shell: pwsh
         run: |
           winget settings --enable LocalManifestFiles
