@@ -10,11 +10,11 @@ ROOT="$BUILD/root"
 trap 'rm -rf "$BUILD"' EXIT
 
 install -d "$ROOT/DEBIAN" "$ROOT/usr/bin" "$ROOT/usr/share/$PKG/pixelcommander" \
-    "$ROOT/usr/share/applications" "$ROOT/usr/share/icons/hicolor/scalable/apps" "$ROOT/usr/share/doc/$PKG"
-install -m 0644 pixelcommander/*.py "$ROOT/usr/share/$PKG/pixelcommander/"
+    "$ROOT/usr/share/applications" "$ROOT/usr/share/pixmaps" "$ROOT/usr/share/doc/$PKG"
+install -m 0644 pixelcommander/*.py pixelcommander/pixelcommander.png "$ROOT/usr/share/$PKG/pixelcommander/"
 install -m 0755 packaging/pixelcommander.sh "$ROOT/usr/bin/pixelcommander"
 install -m 0644 packaging/pixelcommander.desktop "$ROOT/usr/share/applications/"
-install -m 0644 packaging/pixelcommander.svg "$ROOT/usr/share/icons/hicolor/scalable/apps/"
+install -m 0644 pixelcommander/pixelcommander.png "$ROOT/usr/share/pixmaps/"
 install -m 0644 README.md "$ROOT/usr/share/doc/$PKG/"
 cat > "$ROOT/usr/share/doc/$PKG/copyright" <<COPY
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/

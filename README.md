@@ -25,3 +25,13 @@ Actively developed.
 ## License
 
 See the LICENSE file.
+
+## Installation on Arch Linux
+
+```sh
+git clone https://github.com/RandomPixelStudios/PixelCommander
+cd PixelCommander
+makepkg -si
+```
+
+Optional: `sudo pacman -S python-paramiko qt6-svg 7zip gvfs` for SFTP, SVG icons, 7z archives and network shares.
