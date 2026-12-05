@@ -26,7 +26,7 @@ built in: archives, folder sync, multi-rename, checksums, SFTP and FTP – no pl
 
 <p align="center">
   <img src="media/trailer.webp" alt="PixelCommander trailer: two panels, archives, thumbnails, light/dark theme, folder sync and multi-rename" width="100%">
-  <br><sub>🎬 <a href="media/trailer.mp4">Watch the full trailer in HD (MP4, 30 s)</a></sub>
+  <br><sub>🎬 <a href="media/trailer.mp4">Watch the full trailer in HD with music (MP4, 1 min)</a></sub>
 </p>
 
 <p align="center">
