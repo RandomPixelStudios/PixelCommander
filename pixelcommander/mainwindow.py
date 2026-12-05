@@ -212,7 +212,7 @@ class PixelCommander(QtWidgets.QMainWindow):
     def __init__(self, start_left=None, start_right=None):
         super().__init__()
         self.setWindowTitle("PixelCommander %s" % __version__)
-        self.setWindowIcon(theme_icon("pixelcommander", QtWidgets.QStyle.StandardPixmap.SP_DirIcon))
+        self.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "pixelcommander.png")))
         self.actions = {}
         self.saved_selection = []
         self.search_dialogs = []
