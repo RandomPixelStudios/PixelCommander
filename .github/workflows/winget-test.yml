@@ -58,6 +58,7 @@ jobs:
         run: |
           $url = (Select-String -Path "${{ steps.m.outputs.dir }}/*.installer.yaml" -Pattern "InstallerUrl: (.*)").Matches[0].Groups[1].Value
           Invoke-WebRequest $url -OutFile setup.exe
+          # cleanup afterwards so the winget test starts from a clean machine
           $ok = $true
           foreach ($sw in "/CURRENTUSER", "/ALLUSERS") {
             "== $sw"
@@ -72,27 +73,10 @@ jobs:
             if (Test-Path $log) { Get-Content $log -Tail 40 }
           }
           if (-not $ok) { throw "installer hangs" }
-
-      - name: winget install with time limit and winget's own logs
-        shell: pwsh
-        run: |
-          winget settings --enable LocalManifestFiles
-          # remove what the direct test installed
           foreach ($u in "$env:LOCALAPPDATA\Programs\PixelCommander\unins000.exe", "$env:ProgramFiles\PixelCommander\unins000.exe") {
             if (Test-Path $u) { Start-Process $u -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait }
           }
           Start-Sleep 5
-          $p = Start-Process winget -ArgumentList "install --manifest `"${{ steps.m.outputs.dir }}`" --scope user --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs --log `"$PWD\wg.log`"" -PassThru -RedirectStandardOutput wgout.txt
-          if (-not $p.WaitForExit(90000)) { "TIMEOUT: winget still running after 90 seconds" } else { "winget exit code: $($p.ExitCode)" }
-          "--- running processes"
-          Get-CimInstance Win32_Process | Where-Object { $_.Name -match "setup|is-|winget|AppInstaller|PixelCommander" } | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-List | Out-String -Width 300
-          "--- winget log"
-          if (Test-Path wg.log) { Get-Content wg.log | Select-Object -Last 60 }
-          Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { "--- diag log $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
-          "--- Mark of the Web on the downloaded installer"
-          Get-ChildItem "$env:TEMP\WinGet" -Recurse -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue }
-          "--- installed?"; Test-Path "$env:LOCALAPPDATA\Programs\PixelCommander\PixelCommander.exe"
-          Get-Process | Where-Object { $_.ProcessName -match "winget|setup|^is-" } | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Install, run and uninstall (user + machine scope)
         timeout-minutes: 10
