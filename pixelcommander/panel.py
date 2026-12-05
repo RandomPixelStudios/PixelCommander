@@ -567,7 +567,11 @@ class FilePanel(QtWidgets.QWidget):
         for v in (self.full, self.brief):
             v.setAlternatingRowColors(alt)
         mc = config.get("color_mark")
-        self.model.mark_color = QtGui.QColor(mc) if mc else QtGui.QColor(220, 0, 0)
+        if mc:
+            self.model.mark_color = QtGui.QColor(mc)
+        else:  # default red, brighter on dark themes so marked files stay readable
+            dark = QtWidgets.QApplication.palette().color(QtGui.QPalette.ColorRole.Base).lightness() < 128
+            self.model.mark_color = QtGui.QColor(255, 92, 92) if dark else QtGui.QColor(220, 0, 0)
         self.set_active_look(self._active)
         self.model.layoutChanged.emit()
 

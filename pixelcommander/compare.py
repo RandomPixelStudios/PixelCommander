@@ -554,6 +554,12 @@ class SyncDirsDialog(QtWidgets.QDialog):
         self.table.setRowCount(0)
         self.rows = []
         n_r = n_l = 0
+        # readable on light and dark themes
+        dark = QtWidgets.QApplication.palette().color(QtGui.QPalette.ColorRole.Base).lightness() < 128
+        colors = {"right": QtGui.QColor("#5fd35f" if dark else "#007800"),
+                  "left": QtGui.QColor("#7aa8ff" if dark else "#0000c8"),
+                  "neq": QtGui.QColor("#ff6b6b" if dark else "#c80000")}
+        colors["delete"] = colors["neq"]
         for idx, it in enumerate(self.items):
             if not self.visible(it):
                 continue
@@ -572,12 +578,8 @@ class SyncDirsDialog(QtWidgets.QDialog):
                     f = ti.font()
                     f.setBold(True)
                     ti.setFont(f)
-                if act == "right":
-                    ti.setForeground(QtGui.QBrush(QtGui.QColor(0, 120, 0)))
-                elif act == "left":
-                    ti.setForeground(QtGui.QBrush(QtGui.QColor(0, 0, 200)))
-                elif act == "neq" or act == "delete":
-                    ti.setForeground(QtGui.QBrush(QtGui.QColor(200, 0, 0)))
+                if act in colors:
+                    ti.setForeground(QtGui.QBrush(colors[act]))
                 self.table.setItem(r, c, ti)
         for it in self.items:
             if it[4] == "right":
