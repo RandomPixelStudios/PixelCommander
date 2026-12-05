@@ -102,6 +102,7 @@ jobs:
         run: >
           wix build -arch x64
           -d Version=${{ steps.v.outputs.version }}
+          -d AppDir=${{ github.workspace }}\build\PixelCommander
           PixelCommander.wxs
           -o ..\..\dist\PixelCommander-${{ steps.v.outputs.version }}-windows.msi
 
