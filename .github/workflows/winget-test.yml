@@ -51,6 +51,7 @@ jobs:
           $out
           # warnings (e.g. a newer schema header than this client knows) are fine, errors are not
           if ($out -notmatch "Manifest validation succeeded") { throw "winget validate failed ($LASTEXITCODE)" }
+          $global:LASTEXITCODE = 0
 
       - name: Install, run and uninstall (user + machine scope)
         shell: pwsh
