@@ -21,8 +21,31 @@
   <launchable type="desktop-id">io.github.randompixelstudios.PixelCommander.desktop</launchable>
   <url type="homepage">https://github.com/RandomPixelStudios/PixelCommander</url>
   <url type="bugtracker">https://github.com/RandomPixelStudios/PixelCommander/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Two panels with tabs, function key bar and button bar</caption>
+      <image>https://raw.githubusercontent.com/RandomPixelStudios/PixelCommander/v1.9.0/screenshots/main.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Browsing a zip archive like a folder</caption>
+      <image>https://raw.githubusercontent.com/RandomPixelStudios/PixelCommander/v1.9.0/screenshots/archive.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#ffc46b</color>
+    <color type="primary" scheme_preference="dark">#8a3a00</color>
+  </branding>
   <content_rating type="oars-1.1"/>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
   <releases>
+    <release version="1.9.0" date="2026-12-05">
+      <description>
+        <p>Flatpak version. Fixes: drive bar no longer lists internal sandbox mounts; files with an archive extension that cannot be read open with the default application.</p>
+      </description>
+    </release>
     <release version="1.8.0" date="2026-12-05">
       <description>
         <p>Arch Linux package, AppImage and Flatpak, new app icon.</p>
