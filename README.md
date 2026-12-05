@@ -25,11 +25,6 @@ Two folders side by side, everything reachable from the keyboard, and the tools 
 built in: archives, folder sync, multi-rename, checksums, SFTP and FTP – no plugins required.
 
 <p align="center">
-  <img src="media/trailer.webp" alt="PixelCommander trailer: two panels, archives, thumbnails, light/dark theme, folder sync and multi-rename" width="100%">
-  <br><sub>🎬 <a href="media/trailer.mp4">Watch the full trailer in HD with music (MP4, 1 min)</a></sub>
-</p>
-
-<p align="center">
   <img src="screenshots/dark.png" alt="PixelCommander in dark mode: project folder with marked files on the left, picture thumbnails on the right">
 </p>
 
