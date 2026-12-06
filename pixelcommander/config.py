@@ -150,6 +150,7 @@ DEFAULTS = {
     "color_cursor": "",
     "color_cursor_text": "",
     "confirm_exit": False,
+    "check_updates_on_start": True,
     "confirm_drop": True,
     "dblclick_up": True,
     "space_moves_down": True,

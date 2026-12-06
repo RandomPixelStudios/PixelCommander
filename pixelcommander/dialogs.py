@@ -825,6 +825,7 @@ class SettingsDialog(QtWidgets.QDialog):
                            ("use_trash", "Delete to trash (F8/Del); Shift+Del deletes permanently"),
                            ("confirm_drop", "Confirm drag & drop"),
                            ("confirm_exit", "Confirm exit"),
+                           ("check_updates_on_start", "Check for updates at startup"),
                            ("dblclick_up", "Double-click on empty space = parent folder")]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(bool(config.get(key)))

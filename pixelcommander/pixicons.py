@@ -402,7 +402,7 @@ DRAW = {
     "cm_OpenNewTab": _new_tab, "cm_CopyNamesToClip": _clipboard_names, "cm_CopyFullNamesToClip": _clipboard_names,
     "cm_CalcSpace": _calcspace, "cm_Properties": _properties, "cm_ChangeAttributes": _properties,
     "cm_PasteFromClipboard": _paste, "cm_CutToClipboard": _cut, "cm_Exit": _exit,
-    "cm_SplitFile": _split, "cm_Keyboard": _help, "cm_About": _help,
+    "cm_SplitFile": _split, "cm_Keyboard": _help, "cm_About": _help, "cm_CheckUpdates": _help,
 }
 
 

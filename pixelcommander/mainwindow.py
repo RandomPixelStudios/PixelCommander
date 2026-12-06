@@ -7,7 +7,7 @@ import subprocess
 
 from . import __version__, fileops, vfs
 from .config import config
-from .qt import QtCore, QtGui, QtWidgets, Qt, QAction, qexec, CTRL, SHIFT, event_pos
+from .qt import QtCore, QtGui, QtWidgets, Qt, QAction, qexec, CTRL, SHIFT, event_pos, Signal
 from .panel import TabbedPanel, MODE_FULL, MODE_BRIEF, MODE_THUMBS, MODE_TREE
 from .model import COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR
 from .utils import (gvfs_dir, strip_sep, find_dir_nocase, Mask, human_size, open_default, open_terminal, run_command_template,
@@ -124,6 +124,7 @@ COMMANDS = {
     "cm_SaveSettings": ("Save settings", "", "document-save", "config"),
     # Hilfe
     "cm_Keyboard": ("Keyboard shortcuts", "F1", "help-contents", "help"),
+    "cm_CheckUpdates": ("Check for updates…", "", "system-software-update", "help"),
     "cm_About": ("About PixelCommander", "", "help-about", "help"),
     "cm_SwitchPanel": ("Switch panel (Tab)", "", "", None),
     "cm_FocusCmdLine": ("Focus command line", "", "", None),
@@ -240,6 +241,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         self.active_side = config.get("active_panel", "left")
         self.set_active(self.left if self.active_side == "left" else self.right)
         QtCore.QTimer.singleShot(0, lambda: self.active_panel().activate(focus=True))
+        if config.get("check_updates_on_start", True):
+            QtCore.QTimer.singleShot(3000, lambda: self.check_updates(silent=True))
         self.mount_timer = QtCore.QTimer(self)
         self.mount_timer.timeout.connect(self._check_mounts)
         self.mount_timer.start(3000)
@@ -2131,11 +2134,82 @@ class PixelCommander(QtWidgets.QMainWindow):
         qexec(dlg)
 
     def cmd_About(self):
+        import sys
         from .qt import QT6
         QtWidgets.QMessageBox.about(self, "About PixelCommander", (
-            "<h2>PixelCommander %s</h2><p>Two-panel file manager for Linux in the style of Total Commander.</p><p>Python %s, %s %s</p>" % (
-                __version__, ".".join(map(str, __import__("sys").version_info[:3])), "PyQt6" if QT6 else "PyQt5",
-                QtCore.PYQT_VERSION_STR)))
+            "<h2>PixelCommander %s</h2>"
+            "<p>Two-panel file manager for Linux and Windows in the style of Total Commander.</p>"
+            "<p><b>Author:</b> Random Pixel Studios<br>"
+            "<b>Website:</b> <a href='%s'>%s</a></p>"
+            "<p><b>License:</b> MIT License<br>Copyright &copy; 2026 Random Pixel Studios<br>"
+            "<small>Permission is hereby granted, free of charge, to any person obtaining a copy of this software "
+            "to deal in the software without restriction. The software is provided \"as is\", without warranty "
+            "of any kind. See <a href='%s/blob/main/LICENSE'>LICENSE</a> for the full text.</small></p>"
+            "<p><small>Python %s, %s %s</small></p>" % (
+                __version__, GITHUB_URL, GITHUB_URL.replace("https://", ""), GITHUB_URL,
+                ".".join(map(str, sys.version_info[:3])), "PyQt6" if QT6 else "PyQt5", QtCore.PYQT_VERSION_STR)))
+
+    def cmd_CheckUpdates(self):
+        self.check_updates(silent=False)
+
+    def check_updates(self, silent=False):
+        """Ask GitHub for the latest release in a background thread; silent = only speak up if there is one."""
+        if getattr(self, "_update_thread", None) is not None:
+            return
+        if not silent:
+            self.statusBar().showMessage("Checking for updates…", 3000)
+        t = UpdateCheck(self)
+        t.finished_check.connect(lambda tag, err, s=silent: self._update_result(tag, err, s))
+        t.finished.connect(lambda: setattr(self, "_update_thread", None))
+        self._update_thread = t
+        t.start()
+
+    def _update_result(self, tag, err, silent):
+        mb = QtWidgets.QMessageBox
+        if err:
+            if not silent:
+                mb.warning(self, "Check for updates", "Could not check for updates:\n%s" % err)
+            return
+        if _version_tuple(tag) > _version_tuple(__version__):
+            if mb.question(self, "Update available",
+                           "A new version of PixelCommander is available: %s\n(installed: %s)\n\n"
+                           "Open the download page on GitHub?" % (tag, __version__)) == mb.StandardButton.Yes:
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl(GITHUB_URL + "/releases/latest"))
+        elif not silent:
+            mb.information(self, "Check for updates", "No updates available.\nPixelCommander %s is the latest version."
+                           % __version__)
+
+    def button_target(self, cmd):
+        """Path a button points to (folder, file or program), or None."""
+        if cmd.startswith("cd:"):
+            return cmd[3:]
+        try:
+            parts = [x for x in shlex.split(cmd) if "%s" not in x]
+        except ValueError:
+            parts = cmd.split()
+        if not parts:
+            return None
+        if parts[0] == "xdg-open" and len(parts) > 1:
+            return os.path.expanduser(parts[1])
+        exe = os.path.expanduser(parts[0])
+        if os.path.exists(exe):
+            return os.path.abspath(exe)
+        found = shutil.which(exe)
+        return os.path.realpath(found) if found else None
+
+    def goto_button_target(self, cmd):
+        target = self.button_target(cmd)
+        if not target or not os.path.exists(target):
+            QtWidgets.QMessageBox.warning(self, "Go to target", "Target not found:\n%s" % (target or cmd))
+            return
+        p = self.active_panel()
+        target = target.rstrip("/") or "/"
+        if os.path.isdir(target):
+            ok = p.set_location(target)
+        else:
+            ok = p.set_location(os.path.dirname(target), select=os.path.basename(target))
+        if ok is not False:
+            p.activate(focus=True)
 
     # ------------------------------------------------------------ context menu
     def show_context_menu(self, panel, pos, background=False):
@@ -2208,6 +2282,30 @@ def _dir_nonempty(path):
         return False
 
 
+GITHUB_URL = "https://github.com/RandomPixelStudios/PixelCommander"
+
+
+def _version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
+
+
+class UpdateCheck(QtCore.QThread):
+    finished_check = Signal(str, str)  # tag, error
+
+    def run(self):
+        import json
+        import urllib.request
+        try:
+            req = urllib.request.Request(
+                "https://api.github.com/repos/RandomPixelStudios/PixelCommander/releases/latest",
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "PixelCommander/" + __version__})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                tag = json.load(r).get("tag_name", "")
+            self.finished_check.emit(tag, "" if tag else "no release found")
+        except Exception as e:  # noqa: BLE001
+            self.finished_check.emit("", str(e))
+
+
 class ButtonBar(QtWidgets.QToolBar):
     """Button bar: accepts dropped files (run with that button / add as new button) and has a context menu."""
 
@@ -2268,6 +2366,11 @@ class ButtonBar(QtWidgets.QToolBar):
         i = self.index_of(a) if a is not None else -1
         menu = QtWidgets.QMenu(self)
         if i >= 0 and self.cmd_of.get(a) != "-":
+            cmd = self.cmd_of.get(a)
+            if cmd and not cmd.startswith("cm_") and self.main.button_target(cmd):
+                menu.addAction(QtGui.QIcon.fromTheme("go-jump"), "Go to target",
+                               lambda c=cmd: self.main.goto_button_target(c))
+                menu.addSeparator()
             menu.addAction("Edit button…", lambda: self.main.edit_button(i))
         if i >= 0:
             menu.addAction("Remove", lambda: self.main.remove_button(i))
