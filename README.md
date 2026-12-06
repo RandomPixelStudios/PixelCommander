@@ -115,6 +115,21 @@ Pick the file for your system from the [latest release](https://github.com/Rando
 | `PixelCommander-<version>-windows.msi` | For deployment with management tools |
 | `PixelCommander-<version>-windows-portable.zip` | Unzip anywhere, e.g. a USB stick, and run `PixelCommander.exe`. Settings stay in the folder |
 
+**Install and update with winget**
+
+```powershell
+# Install PixelCommander
+winget install RandomPixelStudios.PixelCommander
+
+# Update PixelCommander (or everything: winget upgrade --all)
+winget upgrade RandomPixelStudios.PixelCommander
+```
+
+> [!IMPORTANT]
+> PixelCommander is waiting for approval in the official winget catalog
+> ([microsoft/winget-pkgs#498126](https://github.com/microsoft/winget-pkgs/pull/498126)).
+> Until then, use the setup file above.
+
 > [!NOTE]
 > The Windows files are not code-signed yet. If SmartScreen shows *Windows protected your PC*,
 > click **More info**, then **Run anyway**.
