@@ -210,8 +210,6 @@ class Config(dict):
             with open(CONFIG_FILE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
             if isinstance(data, dict):
-                if data and "setup_done" not in data:
-                    data["setup_done"] = True  # existing installation (before 2.0): no first-start setup
                 self.update(data)
         except (OSError, ValueError):
             pass

@@ -120,6 +120,11 @@ PSEUDO_FS = {"proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2"
              "selinuxfs", "fuse.snapfuse", "nfsd"}
 
 
+# system mount points that are not useful as "drives" (boot, temp, btrfs subvolumes of the system, …)
+SYSTEM_MOUNTS = ("/boot", "/efi", "/tmp", "/var", "/srv", "/opt", "/usr", "/root", "/home", "/.snapshots",
+                 "/snapshots", "/swap", "/nix", "/gnu", "/recovery", "/lost+found")
+USER_MOUNT_ROOTS = ("/media", "/run/media", "/mnt")
+
 IN_FLATPAK = os.path.exists("/.flatpak-info")
 IS_WINDOWS = os.name == "nt"
 
@@ -171,6 +176,7 @@ def list_drives():
     home = os.path.expanduser("~")
     drives = [("/", "/", "drive-harddisk"), ("~", home, "user-home")]
     seen = {"/", home}
+    seen_dev = set()
     try:
         with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as fh:
             lines = fh.readlines()
@@ -181,6 +187,8 @@ def list_drives():
         if len(parts) < 3:
             continue
         dev, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
+        if mnt == "/":
+            seen_dev.add(dev)
         if fstype in PSEUDO_FS or mnt in seen:
             continue
         if mnt.startswith(("/proc", "/sys", "/dev", "/run/user", "/snap", "/var/lib/docker", "/boot/efi")):
@@ -191,11 +199,18 @@ def list_drives():
             continue  # the sandbox bind-mounts runtime and host folders; only removable/extra drives are real
         if not os.path.isdir(mnt):
             continue  # single files bind-mounted into place
+        user_mount = mnt.startswith(tuple(r + "/" for r in USER_MOUNT_ROOTS)) or mnt in USER_MOUNT_ROOTS
+        if not user_mount:
+            if any(mnt == m or mnt.startswith(m + "/") for m in SYSTEM_MOUNTS):
+                continue
+            if dev.startswith("/dev/") and dev in seen_dev:
+                continue  # another subvolume / bind mount of a partition that is already listed
         seen.add(mnt)
         icon = "drive-removable-media" if mnt.startswith(("/media", "/run/media", "/mnt")) else "drive-harddisk"
         if fstype.startswith(("nfs", "cifs", "smb", "sshfs", "fuse.sshfs")):
             icon = "folder-remote"
         drives.append((os.path.basename(mnt) or mnt, mnt, icon))
+        seen_dev.add(dev)
     gvfs = gvfs_dir()
     if os.path.isdir(gvfs):
         try:
