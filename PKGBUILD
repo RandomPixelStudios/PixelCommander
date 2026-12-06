@@ -1,7 +1,7 @@
 # Maintainer: RandomPixelStudios
 pkgname=pixelcommander-git
 _pkgname=pixelcommander
-pkgver=2.0.1
+pkgver=2.0.0
 pkgrel=1
 pkgdesc="Two-panel file manager in the style of Total Commander"
 arch=('any')
