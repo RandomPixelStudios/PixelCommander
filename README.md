@@ -145,14 +145,14 @@ directly through your distribution's package manager. **Supported CPU:** `x86_64
 
 *Ubuntu, Debian, Linux Mint, Pop!_OS and other apt-based distributions*
 
-Add the PixelCommander apt repository:
+Add the [Random Pixel Studios apt repository](https://github.com/RandomPixelStudios/repositoryservices):
 
 ```sh
-# Add the PixelCommander signing key
-sudo curl -fsSLo /usr/share/keyrings/pixelcommander.gpg https://randompixelstudios.github.io/PixelCommander/pixelcommander.gpg
+# Add the Random Pixel Studios signing key
+sudo curl -fsSLo /usr/share/keyrings/randompixelstudios.gpg https://randompixelstudios.github.io/repositoryservices/randompixelstudios.gpg
 
-# Add the PixelCommander repository
-echo "deb [signed-by=/usr/share/keyrings/pixelcommander.gpg] https://randompixelstudios.github.io/PixelCommander/apt ./" | sudo tee /etc/apt/sources.list.d/pixelcommander.list
+# Add the Random Pixel Studios repository
+echo "deb [signed-by=/usr/share/keyrings/randompixelstudios.gpg] https://randompixelstudios.github.io/repositoryservices/apt ./" | sudo tee /etc/apt/sources.list.d/randompixelstudios.list
 
 # Install PixelCommander
 sudo apt update && sudo apt install pixelcommander
@@ -168,15 +168,15 @@ sudo apt update && sudo apt upgrade
 
 *Arch Linux, Manjaro, EndeavourOS, CachyOS and other pacman-based distributions*
 
-Add the PixelCommander pacman repository:
+Add the [Random Pixel Studios pacman repository](https://github.com/RandomPixelStudios/repositoryservices):
 
 ```sh
-# Add and trust the PixelCommander signing key
-curl -fsSL https://randompixelstudios.github.io/PixelCommander/pixelcommander.asc | sudo pacman-key --add -
-sudo pacman-key --lsign-key 0FE1B55E1D56A02CA99D7C5F551D91A22DA347FF
+# Add and trust the Random Pixel Studios signing key
+curl -fsSL https://randompixelstudios.github.io/repositoryservices/randompixelstudios.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key A618CCE0569DE5E250336A9CC42B2AB93BFBAF64
 
-# Add the PixelCommander repository to /etc/pacman.conf
-printf '\n[pixelcommander]\nServer = https://randompixelstudios.github.io/PixelCommander/arch\n' | sudo tee -a /etc/pacman.conf
+# Add the Random Pixel Studios repository to /etc/pacman.conf
+printf '\n[randompixelstudios]\nServer = https://randompixelstudios.github.io/repositoryservices/arch\n' | sudo tee -a /etc/pacman.conf
 
 # Install PixelCommander
 sudo pacman -Sy pixelcommander
@@ -194,17 +194,17 @@ sudo pacman -Syu
 
 | | |
 |---|---|
-| Signing key fingerprint | `0FE1B55E1D56A02CA99D7C5F551D91A22DA347FF` |
-| apt repository | `https://randompixelstudios.github.io/PixelCommander/apt` |
-| pacman repository | `https://randompixelstudios.github.io/PixelCommander/arch` |
-| Public key | [pixelcommander.asc](https://randompixelstudios.github.io/PixelCommander/pixelcommander.asc) |
+| Signing key fingerprint | `A618CCE0569DE5E250336A9CC42B2AB93BFBAF64` |
+| apt repository | `https://randompixelstudios.github.io/repositoryservices/apt` |
+| pacman repository | `https://randompixelstudios.github.io/repositoryservices/arch` |
+| Public key | [randompixelstudios.asc](https://randompixelstudios.github.io/repositoryservices/randompixelstudios.asc) |
 
 ```sh
 # Remove the apt repository
-sudo rm /etc/apt/sources.list.d/pixelcommander.list /usr/share/keyrings/pixelcommander.gpg
+sudo rm /etc/apt/sources.list.d/randompixelstudios.list /usr/share/keyrings/randompixelstudios.gpg
 
-# Remove the pacman repository: delete the [pixelcommander] section from /etc/pacman.conf, then
-sudo pacman-key --delete 0FE1B55E1D56A02CA99D7C5F551D91A22DA347FF
+# Remove the pacman repository: delete the [randompixelstudios] section from /etc/pacman.conf, then
+sudo pacman-key --delete A618CCE0569DE5E250336A9CC42B2AB93BFBAF64
 ```
 
 </details>
