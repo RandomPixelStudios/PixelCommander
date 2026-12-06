@@ -136,6 +136,79 @@ Optional: `python3-paramiko` for SFTP, `7zip` or `p7zip-full` and `unrar` for mo
 
 </details>
 
+## Install on Linux
+
+Native package repositories for Debian, Ubuntu and Arch Linux. Keep PixelCommander up to date
+directly through your distribution's package manager. **Supported CPU:** `x86_64` · `aarch64` (the packages are architecture-independent)
+
+### Ubuntu / Debian
+
+*Ubuntu, Debian, Linux Mint, Pop!_OS and other apt-based distributions*
+
+Add the PixelCommander apt repository:
+
+```sh
+# Add the PixelCommander signing key
+sudo curl -fsSLo /usr/share/keyrings/pixelcommander.gpg https://randompixelstudios.github.io/PixelCommander/pixelcommander.gpg
+
+# Add the PixelCommander repository
+echo "deb [signed-by=/usr/share/keyrings/pixelcommander.gpg] https://randompixelstudios.github.io/PixelCommander/apt ./" | sudo tee /etc/apt/sources.list.d/pixelcommander.list
+
+# Install PixelCommander
+sudo apt update && sudo apt install pixelcommander
+```
+
+Updates arrive with your normal system updates:
+
+```sh
+sudo apt update && sudo apt upgrade
+```
+
+### Arch Linux
+
+*Arch Linux, Manjaro, EndeavourOS, CachyOS and other pacman-based distributions*
+
+Add the PixelCommander pacman repository:
+
+```sh
+# Add and trust the PixelCommander signing key
+curl -fsSL https://randompixelstudios.github.io/PixelCommander/pixelcommander.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 0FE1B55E1D56A02CA99D7C5F551D91A22DA347FF
+
+# Add the PixelCommander repository to /etc/pacman.conf
+printf '\n[pixelcommander]\nServer = https://randompixelstudios.github.io/PixelCommander/arch\n' | sudo tee -a /etc/pacman.conf
+
+# Install PixelCommander
+sudo pacman -Sy pixelcommander
+```
+
+Updates arrive with your normal system updates:
+
+```sh
+sudo pacman -Syu
+```
+
+<details>
+<summary><b>Repository details &amp; removal</b></summary>
+<br>
+
+| | |
+|---|---|
+| Signing key fingerprint | `0FE1B55E1D56A02CA99D7C5F551D91A22DA347FF` |
+| apt repository | `https://randompixelstudios.github.io/PixelCommander/apt` |
+| pacman repository | `https://randompixelstudios.github.io/PixelCommander/arch` |
+| Public key | [pixelcommander.asc](https://randompixelstudios.github.io/PixelCommander/pixelcommander.asc) |
+
+```sh
+# Remove the apt repository
+sudo rm /etc/apt/sources.list.d/pixelcommander.list /usr/share/keyrings/pixelcommander.gpg
+
+# Remove the pacman repository: delete the [pixelcommander] section from /etc/pacman.conf, then
+sudo pacman-key --delete 0FE1B55E1D56A02CA99D7C5F551D91A22DA347FF
+```
+
+</details>
+
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 <br>
