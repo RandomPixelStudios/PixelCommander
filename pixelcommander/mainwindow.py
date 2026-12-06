@@ -2138,7 +2138,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         from .qt import QT6
         QtWidgets.QMessageBox.about(self, "About PixelCommander", (
             "<h2>PixelCommander %s</h2>"
-            "<p>Two-panel file manager for Linux and Windows in the style of Total Commander.</p>"
+            "<p>Two-panel file manager for Linux and Windows.</p>"
             "<p><b>Author:</b> Random Pixel Studios<br>"
             "<b>Website:</b> <a href='%s'>%s</a></p>"
             "<p><b>License:</b> MIT License<br>Copyright &copy; 2026 Random Pixel Studios<br>"

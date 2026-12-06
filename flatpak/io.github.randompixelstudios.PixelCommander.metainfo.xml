@@ -41,6 +41,11 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="1.11.0" date="2026-12-06">
+      <description>
+        <p>Go to target from the button bar, check for updates, extended About dialog.</p>
+      </description>
+    </release>
     <release version="1.10.0" date="2026-12-05">
       <description>
         <p>English user interface, Windows version, update checker removed.</p>
