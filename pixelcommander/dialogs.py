@@ -814,6 +814,19 @@ class SettingsDialog(QtWidgets.QDialog):
             self.lang.addItem(name if verified else "%s  (%s)" % (name, tr("translated by AI")), code)
         self.lang.setCurrentIndex(max(0, [c for c, _n, _v in LANGUAGES].index(language())))
         f.addRow(tr("Language (after restart):"), self.lang)
+        from . import setup_wizard
+        if setup_wizard.default_fm_supported():
+            fm = QtWidgets.QPushButton(tr("Make PixelCommander my default file manager"))
+
+            def set_fm():
+                ok, msg = setup_wizard.set_default_file_manager()
+                if ok:
+                    QtWidgets.QMessageBox.information(self, tr("Default file manager"),
+                                                      tr("PixelCommander is now your default file manager."))
+                else:
+                    QtWidgets.QMessageBox.warning(self, tr("Default file manager"), msg)
+            fm.clicked.connect(set_fm)
+            f.addRow(tr("Default file manager"), fm)
         self.size_fmt = QtWidgets.QComboBox()
         self.size_fmt.addItems([tr("Bytes (1,234,567)"), tr("Dynamic (1.2 M)")])
         self.size_fmt.setCurrentIndex(0 if config.get("size_format") == "bytes" else 1)

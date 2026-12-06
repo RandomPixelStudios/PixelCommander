@@ -528,6 +528,7 @@ T = {'%d button(s) added': '%d botão(ões) adicionado(s)',
  'Permissions:': 'Permissões:',
  'PixelCommander is free and open source software under the MIT License.': 'O PixelCommander é software livre e de '
                                                                            'código aberto sob a licença MIT.',
+ 'PixelCommander is now your default file manager.': 'O PixelCommander agora é seu gerenciador de arquivos padrão.',
  'PixelCommander is ready to use.': 'O PixelCommander está pronto para usar.',
  'Please choose two files (enter a path, use “…” or drag a file here).': 'Escolha dois arquivos (digite um caminho, '
                                                                          'use “…” ou arraste um arquivo para cá).',
