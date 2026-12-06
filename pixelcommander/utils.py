@@ -360,15 +360,44 @@ def terminal_args(cmd=None, cwd=None, hold=True):
             return exe + ["--working-directory=" + (cwd or os.getcwd())]
         if name == "konsole":
             return exe + ["--workdir", cwd or os.getcwd()]
+        if name in ("ghostty", "foot", "kgx"):
+            return exe + ["--working-directory=" + (cwd or os.getcwd())]
+        if name == "ptyxis":
+            return exe + ["--new-window", "-d", cwd or os.getcwd()]
+        if name == "wezterm":
+            return exe + ["start", "--cwd", cwd or os.getcwd()]
         return exe
     shell_cmd = cmd + ('; echo; read -p "[Enter] to close" _' if hold else "")
-    if name in ("gnome-terminal", "tilix"):
+    if name in ("gnome-terminal", "tilix", "ptyxis", "kgx"):
         return exe + ["--", "bash", "-c", shell_cmd]
+    if name == "wezterm":
+        return exe + ["start", "--", "bash", "-c", shell_cmd]
     if name in ("xfce4-terminal", "mate-terminal", "lxterminal"):
         return exe + ["-x", "bash", "-c", shell_cmd]
     if name in ("kitty", "alacritty") and name == "kitty":
         return exe + ["bash", "-c", shell_cmd]
     return exe + ["-e", "bash", "-c", shell_cmd]
+
+
+# known terminal emulators: (executable, display name)
+KNOWN_TERMINALS = [
+    ("ghostty", "Ghostty"), ("kitty", "kitty"), ("alacritty", "Alacritty"), ("wezterm", "WezTerm"),
+    ("foot", "foot"), ("gnome-terminal", "GNOME Terminal"), ("kgx", "GNOME Console"), ("ptyxis", "Ptyxis"),
+    ("konsole", "Konsole"), ("xfce4-terminal", "Xfce Terminal"), ("mate-terminal", "MATE Terminal"),
+    ("tilix", "Tilix"), ("terminator", "Terminator"), ("lxterminal", "LXTerminal"), ("qterminal", "QTerminal"),
+    ("deepin-terminal", "Deepin Terminal"), ("cosmic-term", "COSMIC Terminal"), ("warp-terminal", "Warp"),
+    ("tabby", "Tabby"), ("st", "st"), ("urxvt", "rxvt-unicode"), ("xterm", "XTerm"),
+]
+
+
+def installed_terminals():
+    """[(command, display name)] of the terminals found on this system."""
+    if IS_WINDOWS:
+        found = [("powershell", "PowerShell")]
+        if shutil.which("pwsh"):
+            found.append(("pwsh", "PowerShell 7"))
+        return found + [("cmd", "Command Prompt (cmd)")]
+    return [(exe, name) for exe, name in KNOWN_TERMINALS if shutil.which(exe)]
 
 
 def open_terminal(cwd, cmd=None, hold=True):

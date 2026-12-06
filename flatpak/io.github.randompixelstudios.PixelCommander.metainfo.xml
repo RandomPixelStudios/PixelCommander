@@ -41,6 +41,11 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="2.0.0" date="2026-12-06">
+      <description>
+        <p>First-start setup (language, license, terminal, theme), German, Spanish and Portuguese translations, more terminals detected, option to become the default file manager.</p>
+      </description>
+    </release>
     <release version="1.11.0" date="2026-12-06">
       <description>
         <p>Go to target from the button bar, check for updates, extended About dialog.</p>

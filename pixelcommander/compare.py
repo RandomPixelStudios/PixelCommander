@@ -1,4 +1,5 @@
 """Compare files by content (diff) and synchronize directories."""
+from .i18n import tr
 import difflib
 import filecmp
 import os
@@ -30,7 +31,7 @@ class CompareTool(QtWidgets.QMainWindow):
         super().__init__(parent)
         from .editor import CodeEdit
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle("Compare files")
+        self.setWindowTitle(tr("Compare files"))
         self.lines = [[], []]
         self.enc = ["utf-8", "utf-8"]
         self.nl = ["\n", "\n"]
@@ -47,11 +48,11 @@ class CompareTool(QtWidgets.QMainWindow):
         self.path_edits = []
         for side in (0, 1):
             ed = QtWidgets.QLineEdit()
-            ed.setPlaceholderText("Choose file %s or drag it here…" % ("left" if side == 0 else "right"))
+            ed.setPlaceholderText(tr("Choose file %s or drag it here…") % ("left" if side == 0 else "right"))
             ed.returnPressed.connect(lambda s=side: self.load_side(s, self.path_edits[s].text()))
             btn = QtWidgets.QToolButton()
             btn.setText("…")
-            btn.setToolTip("Choose file")
+            btn.setToolTip(tr("Choose file"))
             btn.clicked.connect(lambda _c=False, s=side: self.pick(s))
             self.path_edits.append(ed)
             top.addWidget(ed, 1)
@@ -59,7 +60,7 @@ class CompareTool(QtWidgets.QMainWindow):
             if side == 0:
                 sw = QtWidgets.QToolButton()
                 sw.setText("⇄")
-                sw.setToolTip("Swap sides")
+                sw.setToolTip(tr("Swap sides"))
                 sw.clicked.connect(self.swap)
                 top.addWidget(sw)
         lay.addLayout(top)
@@ -70,7 +71,7 @@ class CompareTool(QtWidgets.QMainWindow):
             b = QtWidgets.QPushButton(text)
             b.clicked.connect(slot)
             if tip or key:
-                b.setToolTip((tip or text) + (" (%s)" % key if key else ""))
+                b.setToolTip((tip or text) + (tr(" (%s)") % key if key else ""))
             if key:
                 sc = QShortcut(QtGui.QKeySequence(key), self)
                 sc.activated.connect(slot)
@@ -82,14 +83,14 @@ class CompareTool(QtWidgets.QMainWindow):
         btn("▼ Next", lambda: self.jump(1), "Next difference", "F8")
         self.to_right = btn("Block →", lambda: self.copy_block(0), "Copy current block to the right", "Alt+Right")
         self.to_left = btn("← Block", lambda: self.copy_block(1), "Copy current block to the left", "Alt+Left")
-        self.edit_btn = QtWidgets.QPushButton("Edit")
+        self.edit_btn = QtWidgets.QPushButton(tr("Edit"))
         self.edit_btn.setCheckable(True)
         self.edit_btn.toggled.connect(self.set_editing)
         tb.addWidget(self.edit_btn)
         btn("Save left", lambda: self.save(0), key="Ctrl+S")
         btn("Save right", lambda: self.save(1), key="Ctrl+Shift+S")
-        self.ignore_ws = QtWidgets.QCheckBox("Ignore spaces")
-        self.ignore_case = QtWidgets.QCheckBox("Ignore case")
+        self.ignore_ws = QtWidgets.QCheckBox(tr("Ignore spaces"))
+        self.ignore_case = QtWidgets.QCheckBox(tr("Ignore case"))
         self.ignore_ws.toggled.connect(self.compare)
         self.ignore_case.toggled.connect(self.compare)
         tb.addWidget(self.ignore_ws)
@@ -130,7 +131,7 @@ class CompareTool(QtWidgets.QMainWindow):
     # ------------------------------------------------------------ loading / saving
     def pick(self, side):
         start = self.path_edits[side].text() or self.path_edits[1 - side].text() or os.getcwd()
-        p, _f = QtWidgets.QFileDialog.getOpenFileName(self, "Choose file", os.path.dirname(start))
+        p, _f = QtWidgets.QFileDialog.getOpenFileName(self, tr("Choose file"), os.path.dirname(start))
         if p:
             self.load_side(side, p)
 
@@ -142,7 +143,7 @@ class CompareTool(QtWidgets.QMainWindow):
         self.path_edits[side].setText(path)
         if not os.path.isfile(path):
             if path:
-                self.info.setText("File not found: " + path)
+                self.info.setText(tr("File not found: ") + path)
             self.lines[side] = []
             return
         try:
@@ -154,7 +155,7 @@ class CompareTool(QtWidgets.QMainWindow):
                 self.lines[side] = _hex_lines(path)
                 self.binary[side] = True
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Compare", str(ex))
+            QtWidgets.QMessageBox.warning(self, tr("Compare"), str(ex))
             return
         self.modified[side] = False
         if compare:
@@ -165,7 +166,7 @@ class CompareTool(QtWidgets.QMainWindow):
     def _confirm_discard(self, side):
         if not self.modified[side]:
             return True
-        r = QtWidgets.QMessageBox.question(self, "Compare", "Save changes (%s)?" % (
+        r = QtWidgets.QMessageBox.question(self, tr("Compare"), tr("Save changes (%s)?") % (
             "left" if side == 0 else "right"), QtWidgets.QMessageBox.StandardButton.Save |
             QtWidgets.QMessageBox.StandardButton.Discard | QtWidgets.QMessageBox.StandardButton.Cancel)
         if r == QtWidgets.QMessageBox.StandardButton.Save:
@@ -176,24 +177,24 @@ class CompareTool(QtWidgets.QMainWindow):
         from .editor import write_text
         path = self.path_edits[side].text()
         if self.binary[side]:
-            QtWidgets.QMessageBox.information(self, "Save", "Binary files (hex view) cannot be saved.")
+            QtWidgets.QMessageBox.information(self, tr("Save"), tr("Binary files (hex view) cannot be saved."))
             return False
         if self.editing:
             self._pull(side)
         if not path:
-            path, _f = QtWidgets.QFileDialog.getSaveFileName(self, "Save as")
+            path, _f = QtWidgets.QFileDialog.getSaveFileName(self, tr("Save as"))
             if not path:
                 return False
             self.path_edits[side].setText(path)
         try:
             write_text(path, "\n".join(self.lines[side]), self.enc[side], self.nl[side])
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Save", str(ex))
+            QtWidgets.QMessageBox.warning(self, tr("Save"), str(ex))
             return False
         self.modified[side] = False
         self.panes[side].document().setModified(False)
         self._update_title()
-        self.statusBar().showMessage("Saved: " + path, 3000)
+        self.statusBar().showMessage(tr("Saved: ") + path, 3000)
         return True
 
     def swap(self):
@@ -216,7 +217,7 @@ class CompareTool(QtWidgets.QMainWindow):
         for s in (0, 1):
             n = os.path.basename(self.path_edits[s].text()) or "?"
             names.append(("*" if self.modified[s] else "") + n)
-        self.setWindowTitle("Compare: %s ↔ %s" % tuple(names))
+        self.setWindowTitle(tr("Compare: %s ↔ %s") % tuple(names))
 
     def closeEvent(self, e):
         if self.editing:
@@ -246,7 +247,7 @@ class CompareTool(QtWidgets.QMainWindow):
                 p.gutter.update()
             self.to_left.setEnabled(False)
             self.to_right.setEnabled(False)
-            self.info.setText("Edit mode – turn “Edit” off again to compare (or F5)")
+            self.info.setText(tr("Edit mode – turn “Edit” off again to compare (or F5)"))
         else:
             self._pull(0)
             self._pull(1)
@@ -307,14 +308,14 @@ class CompareTool(QtWidgets.QMainWindow):
         self._paint()
         self._update_title()
         if not self.path_edits[0].text() or not self.path_edits[1].text():
-            self.info.setText("Please choose two files (enter a path, use “…” or drag a file here).")
+            self.info.setText(tr("Please choose two files (enter a path, use “…” or drag a file here)."))
         elif not self.blocks:
-            self.info.setText("The files are identical%s." % (
+            self.info.setText(tr("The files are identical%s.") % (
                 " (apart from ignored differences)" if self.ignore_ws.isChecked() or self.ignore_case.isChecked()
                 else ""))
         else:
             kind = " – binary comparison (hex)" if any(self.binary) else ""
-            self.info.setText("%d difference(s)%s   |   left %d lines, right %d lines" % (
+            self.info.setText(tr("%d difference(s)%s   |   left %d lines, right %d lines") % (
                 len(self.blocks), kind, len(la), len(lb)))
 
     def _sel(self, pane, row, color, strong=False):
@@ -371,12 +372,12 @@ class CompareTool(QtWidgets.QMainWindow):
             p.setTextCursor(c)
         self.panes[0].centerCursor()
         self._paint()
-        self.statusBar().showMessage("Difference %d of %d" % (self.cur + 1, len(self.blocks)), 2000)
+        self.statusBar().showMessage(tr("Difference %d of %d") % (self.cur + 1, len(self.blocks)), 2000)
 
     def copy_block(self, from_side):
         i = self._block_at_cursor()
         if not (0 <= i < len(self.blocks)):
-            self.statusBar().showMessage("Select a difference first (F8 or click into it)", 3000)
+            self.statusBar().showMessage(tr("Select a difference first (F8 or click into it)"), 3000)
             return
         to = 1 - from_side
         if self.binary[to]:
@@ -402,48 +403,48 @@ ACTIONS = {"right": "→", "left": "←", "none": "", "equal": "=", "neq": "≠"
 class SyncDirsDialog(QtWidgets.QDialog):
     def __init__(self, left, right, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Synchronize folders")
+        self.setWindowTitle(tr("Synchronize folders"))
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         lay = QtWidgets.QVBoxLayout(self)
         g = QtWidgets.QGridLayout()
         self.left = QtWidgets.QLineEdit(left)
         self.right = QtWidgets.QLineEdit(right)
         self.mask = QtWidgets.QLineEdit("*")
-        g.addWidget(QtWidgets.QLabel("Left:"), 0, 0)
+        g.addWidget(QtWidgets.QLabel(tr("Left:")), 0, 0)
         g.addWidget(self.left, 0, 1)
-        g.addWidget(QtWidgets.QLabel("Right:"), 0, 2)
+        g.addWidget(QtWidgets.QLabel(tr("Right:")), 0, 2)
         g.addWidget(self.right, 0, 3)
-        g.addWidget(QtWidgets.QLabel("Files:"), 1, 0)
+        g.addWidget(QtWidgets.QLabel(tr("Files:")), 1, 0)
         g.addWidget(self.mask, 1, 1)
         opts = QtWidgets.QHBoxLayout()
-        self.subdirs = QtWidgets.QCheckBox("Subfolders")
+        self.subdirs = QtWidgets.QCheckBox(tr("Subfolders"))
         self.subdirs.setChecked(True)
-        self.by_content = QtWidgets.QCheckBox("by content")
-        self.ignore_date = QtWidgets.QCheckBox("Ignore date")
-        self.asym = QtWidgets.QCheckBox("asymmetric (right = copy of left)")
+        self.by_content = QtWidgets.QCheckBox(tr("by content"))
+        self.ignore_date = QtWidgets.QCheckBox(tr("Ignore date"))
+        self.asym = QtWidgets.QCheckBox(tr("asymmetric (right = copy of left)"))
         for w in (self.subdirs, self.by_content, self.ignore_date, self.asym):
             opts.addWidget(w)
         g.addLayout(opts, 1, 2, 1, 2)
         lay.addLayout(g)
         flt = QtWidgets.QHBoxLayout()
-        flt.addWidget(QtWidgets.QLabel("Show:"))
+        flt.addWidget(QtWidgets.QLabel(tr("Show:")))
         self.show_flags = {}
-        for key, label in [("right", "→"), ("equal", "="), ("neq", "≠"), ("left", "←"), ("dups", "Duplicates"),
-                           ("singles", "Single")]:
+        for key, label in [("right", "→"), ("equal", "="), ("neq", "≠"), ("left", "←"), ("dups", tr("Duplicates")),
+                           ("singles", tr("Single"))]:
             c = QtWidgets.QCheckBox(label)
             c.setChecked(key != "equal")
             c.toggled.connect(self.fill)
             self.show_flags[key] = c
             flt.addWidget(c)
         flt.addStretch(1)
-        cmp_btn = QtWidgets.QPushButton("Compare")
+        cmp_btn = QtWidgets.QPushButton(tr("Compare"))
         cmp_btn.setDefault(True)
         cmp_btn.clicked.connect(self.compare)
         flt.addWidget(cmp_btn)
         lay.addLayout(flt)
         self.table = QtWidgets.QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Name left", "Size", "Date", "Action", "Date", "Size",
-                                              "Name right"])
+        self.table.setHorizontalHeaderLabels([tr("Name left"), tr("Size"), tr("Date"), tr("Action"), tr("Date"), tr("Size"),
+                                              tr("Name right")])
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         h.setSectionResizeMode(6, QtWidgets.QHeaderView.ResizeMode.Stretch)
@@ -458,11 +459,11 @@ class SyncDirsDialog(QtWidgets.QDialog):
         row = QtWidgets.QHBoxLayout()
         self.info = QtWidgets.QLabel()
         row.addWidget(self.info, 1)
-        self.del_missing = QtWidgets.QCheckBox("Delete files missing in source (asymmetric)")
+        self.del_missing = QtWidgets.QCheckBox(tr("Delete files missing in source (asymmetric)"))
         row.addWidget(self.del_missing)
-        sync_btn = QtWidgets.QPushButton("Synchronize…")
+        sync_btn = QtWidgets.QPushButton(tr("Synchronize…"))
         sync_btn.clicked.connect(self.synchronize)
-        close = QtWidgets.QPushButton("Close")
+        close = QtWidgets.QPushButton(tr("Close"))
         close.clicked.connect(self.accept)
         row.addWidget(sync_btn)
         row.addWidget(close)
@@ -493,7 +494,7 @@ class SyncDirsDialog(QtWidgets.QDialog):
     def compare(self):
         L, R = self.left.text(), self.right.text()
         if not (os.path.isdir(L) and os.path.isdir(R)):
-            QtWidgets.QMessageBox.warning(self, "Synchronize", "Both sides must be folders.")
+            QtWidgets.QMessageBox.warning(self, tr("Synchronize"), tr("Both sides must be folders."))
             return
         QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -586,7 +587,7 @@ class SyncDirsDialog(QtWidgets.QDialog):
                 n_r += 1
             elif it[4] == "left":
                 n_l += 1
-        self.info.setText("%d entries – %d → right, %d ← left, %d delete" % (
+        self.info.setText(tr("%d entries – %d → right, %d ← left, %d delete") % (
             len(self.items), n_r, n_l, sum(1 for i in self.items if i[4] == "delete")))
 
     @staticmethod
@@ -625,10 +626,10 @@ class SyncDirsDialog(QtWidgets.QDialog):
                 it[4] = a
                 self.table.item(r, 3).setText(self._act_text(a))
 
-        menu.addAction("Copy to the right →", lambda: set_all("right"))
-        menu.addAction("← Copy to the left", lambda: set_all("left"))
-        menu.addAction("No action", lambda: set_all("none"))
-        menu.addAction("Default action", lambda: [self.items[self.rows[r]].__setitem__(4, self.items[self.rows[r]][3])
+        menu.addAction(tr("Copy to the right →"), lambda: set_all("right"))
+        menu.addAction(tr("← Copy to the left"), lambda: set_all("left"))
+        menu.addAction(tr("No action"), lambda: set_all("none"))
+        menu.addAction(tr("Default action"), lambda: [self.items[self.rows[r]].__setitem__(4, self.items[self.rows[r]][3])
                                                    for r in rows] and self.fill())
         qexec(menu, self.table.viewport().mapToGlobal(pos))
 
@@ -640,12 +641,12 @@ class SyncDirsDialog(QtWidgets.QDialog):
         if not (to_r or to_l or dels):
             return
         if QtWidgets.QMessageBox.question(
-                self, "Synchronize", "Copy %d file(s) to the right, %d to the left, delete %d on the right?" % (
+                self, tr("Synchronize"), tr("Copy %d file(s) to the right, %d to the left, delete %d on the right?") % (
                     len(to_r), len(to_l), len(dels))) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         jobs = [(os.path.join(L, r), os.path.join(R, r)) for r in to_r] + \
                [(os.path.join(R, r), os.path.join(L, r)) for r in to_l]
-        prog = QtWidgets.QProgressDialog("Synchronizing…", "Cancel", 0, len(jobs) + len(dels), self)
+        prog = QtWidgets.QProgressDialog(tr("Synchronizing…"), tr("Cancel"), 0, len(jobs) + len(dels), self)
         prog.setWindowModality(Qt.WindowModality.WindowModal)
         errors = []
         n = 0
@@ -679,5 +680,5 @@ class SyncDirsDialog(QtWidgets.QDialog):
                 errors.append("%s: %s" % (p, ex))
         prog.setValue(len(jobs) + len(dels))
         if errors:
-            QtWidgets.QMessageBox.warning(self, "Synchronize", "\n".join(errors[:30]))
+            QtWidgets.QMessageBox.warning(self, tr("Synchronize"), "\n".join(errors[:30]))
         self.compare()

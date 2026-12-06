@@ -2,6 +2,7 @@
 import os
 import stat
 
+from .i18n import tr
 from .config import config
 from .qt import QtCore, QtGui, Qt, Signal
 from .utils import format_mode, format_size, format_time, icons, natural_key, split_ext, human_size
@@ -129,7 +130,7 @@ class FileListModel(QtCore.QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal:
             if role == Qt.ItemDataRole.DisplayRole:
-                return HEADERS[section]
+                return tr(HEADERS[section])
             if role == Qt.ItemDataRole.TextAlignmentRole and section == COL_SIZE:
                 return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None

@@ -1,4 +1,5 @@
 """Background file operations with progress dialog (copy, move, delete, extract, pack)."""
+from .i18n import tr
 import os
 import shutil
 import stat
@@ -615,7 +616,7 @@ class FileOpWorker(QtCore.QThread):
 class OverwriteDialog(QtWidgets.QDialog):
     def __init__(self, src, dst, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("File already exists")
+        self.setWindowTitle(tr("File already exists"))
         self.result_value = "cancel"
         lay = QtWidgets.QVBoxLayout(self)
 
@@ -626,7 +627,7 @@ class OverwriteDialog(QtWidgets.QDialog):
             except OSError:
                 return "?"
 
-        lay.addWidget(QtWidgets.QLabel("<b>Overwrite:</b> %s<br>%s<br><br><b>with:</b> %s<br>%s" % (
+        lay.addWidget(QtWidgets.QLabel(tr("<b>Overwrite:</b> %s<br>%s<br><br><b>with:</b> %s<br>%s") % (
             dst.replace("&", "&amp;"), info(dst), src.replace("&", "&amp;"), info(src))))
         grid = QtWidgets.QGridLayout()
         buttons = [("Overwrite", "overwrite"), ("Overwrite all", "all"),
@@ -644,7 +645,7 @@ class OverwriteDialog(QtWidgets.QDialog):
 
     def _choose(self, v):
         if v == "rename_ask":
-            name, ok = QtWidgets.QInputDialog.getText(self, "Rename", "New name:",
+            name, ok = QtWidgets.QInputDialog.getText(self, tr("Rename"), tr("New name:"),
                                                       text=os.path.basename(self.dst))
             if not ok or not name:
                 return
@@ -662,7 +663,7 @@ class ProgressDialog(QtWidgets.QDialog):
         self.setMinimumWidth(520)
         self.worker = worker
         lay = QtWidgets.QVBoxLayout(self)
-        self.line = QtWidgets.QLabel("Preparing…")
+        self.line = QtWidgets.QLabel(tr("Preparing…"))
         self.line.setWordWrap(True)
         self.line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.line)
@@ -673,9 +674,9 @@ class ProgressDialog(QtWidgets.QDialog):
         self.speed = QtWidgets.QLabel("")
         lay.addWidget(self.speed)
         row = QtWidgets.QHBoxLayout()
-        self.pause_btn = QtWidgets.QPushButton("Pause")
-        self.bg_btn = QtWidgets.QPushButton("Background")
-        self.cancel_btn = QtWidgets.QPushButton("Cancel")
+        self.pause_btn = QtWidgets.QPushButton(tr("Pause"))
+        self.bg_btn = QtWidgets.QPushButton(tr("Background"))
+        self.cancel_btn = QtWidgets.QPushButton(tr("Cancel"))
         row.addStretch(1)
         for b in (self.pause_btn, self.bg_btn, self.cancel_btn):
             row.addWidget(b)
@@ -695,10 +696,10 @@ class ProgressDialog(QtWidgets.QDialog):
     def toggle_pause(self):
         if self.worker.paused.is_set():
             self.worker.paused.clear()
-            self.pause_btn.setText("Continue")
+            self.pause_btn.setText(tr("Continue"))
         else:
             self.worker.paused.set()
-            self.pause_btn.setText("Pause")
+            self.pause_btn.setText(tr("Pause"))
 
     def do_cancel(self):
         self.worker.cancel = True
@@ -714,7 +715,7 @@ class ProgressDialog(QtWidgets.QDialog):
         el = time.monotonic() - self.started
         if el > 0.5 and self.worker.op in ("copy", "extract", "pack", "unpack", "ftp_download", "ftp_upload"):
             spd = self.worker.done_bytes / el
-            self.speed.setText("%s/s  –  %s of %s" % (human_size(int(spd)), human_size(self.worker.done_bytes),
+            self.speed.setText(tr("%s/s  –  %s of %s") % (human_size(int(spd)), human_size(self.worker.done_bytes),
                                                           human_size(self.worker.total)))
 
     def on_ask(self, req):
@@ -727,12 +728,12 @@ class ProgressDialog(QtWidgets.QDialog):
         elif req["kind"] == "error":
             box = QtWidgets.QMessageBox(self)
             box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-            box.setWindowTitle("Error")
+            box.setWindowTitle(tr("Error"))
             box.setText(req["text"])
-            retry = box.addButton("Redo", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            skip = box.addButton("Skip", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            skip_all = box.addButton("Skip all", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("Cancel", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            retry = box.addButton(tr("Redo"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            skip = box.addButton(tr("Skip"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            skip_all = box.addButton(tr("Skip all"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(tr("Cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
             qexec(box)
             c = box.clickedButton()
             self.worker.answer = {retry: "retry", skip: "skip", skip_all: "skip_all"}.get(c, "cancel")

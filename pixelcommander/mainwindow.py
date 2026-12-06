@@ -1,4 +1,5 @@
 """PixelCommander main window: two tabbed panels, menus, button bar, command line, function key bar."""
+from .i18n import tr
 import os
 import re
 import shlex
@@ -7,7 +8,7 @@ import subprocess
 
 from . import __version__, fileops, vfs
 from .config import config
-from .qt import QtCore, QtGui, QtWidgets, Qt, QAction, qexec, CTRL, SHIFT, event_pos, Signal
+from .qt import QtCore, QtGui, QtWidgets, Qt, QAction, qexec, CTRL, SHIFT, event_pos
 from .panel import TabbedPanel, MODE_FULL, MODE_BRIEF, MODE_THUMBS, MODE_TREE
 from .model import COL_NAME, COL_EXT, COL_SIZE, COL_DATE, COL_ATTR
 from .utils import (gvfs_dir, strip_sep, find_dir_nocase, Mask, human_size, open_default, open_terminal, run_command_template,
@@ -211,7 +212,7 @@ class CmdLine(QtWidgets.QComboBox):
 class PixelCommander(QtWidgets.QMainWindow):
     def __init__(self, start_left=None, start_right=None):
         super().__init__()
-        self.setWindowTitle("PixelCommander %s" % __version__)
+        self.setWindowTitle(tr("PixelCommander %s") % __version__)
         self.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "pixelcommander.png")))
         self.actions = {}
         self.saved_selection = []
@@ -252,7 +253,7 @@ class PixelCommander(QtWidgets.QMainWindow):
     def _build_actions(self):
         user = config.get("user_hotkeys", {})
         for name, (label, key, icon, _menu) in COMMANDS.items():
-            a = QAction(label, self)
+            a = QAction(tr(label), self)
             if builtin_icon(name) is not None:
                 a.setIcon(builtin_icon(name))
             elif icon:
@@ -277,7 +278,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         except Exception as ex:  # noqa: BLE001
             import traceback
             traceback.print_exc()
-            QtWidgets.QMessageBox.critical(self, "Error", str(ex))
+            QtWidgets.QMessageBox.critical(self, tr("Error"), str(ex))
 
     def _build_ui(self):
         central = QtWidgets.QWidget()
@@ -327,7 +328,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         fk.setContentsMargins(0, 0, 0, 0)
         fk.setSpacing(2)
         for key, label, cmd in FKEYS:
-            b = QtWidgets.QPushButton("%s %s" % (key, label))
+            b = QtWidgets.QPushButton("%s %s" % (key, tr(label)))
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setFlat(False)
             b.clicked.connect(lambda _c=False, c=cmd: self.actions[c].trigger())
@@ -396,7 +397,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         mb = self.menuBar()
         menus = {}
         for key, title in MENUS:
-            menus[key] = mb.addMenu(title)
+            menus[key] = mb.addMenu(tr(title))
         for name, (label, key, icon, menu) in COMMANDS.items():
             if menu and name in self.actions:
                 menus[menu].addAction(self.actions[name])
@@ -405,8 +406,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         # view menu toggles
         vm = menus["config"]
         vm.addSeparator()
-        toggles = [("show_buttonbar", "Button bar"), ("show_drivebar", "Drive bars"),
-                   ("show_cmdline", "Command line"), ("show_fkeys", "Function key bar")]
+        toggles = [("show_buttonbar", tr("Button bar")), ("show_drivebar", tr("Drive bars")),
+                   ("show_cmdline", tr("Command line")), ("show_fkeys", tr("Function key bar"))]
         for key, label in toggles:
             a = vm.addAction(label)
             a.setCheckable(True)
@@ -445,10 +446,10 @@ class PixelCommander(QtWidgets.QMainWindow):
                 ic = load_icon(icon or "system-run")
                 if ic.isNull() or not ic.availableSizes():
                     ic = text_icon(os.path.basename(cmd.split()[0])[:2].upper())
-                a = tb.addAction(ic, tip or cmd)
+                a = tb.addAction(ic, tr(tip) or cmd)
                 a.triggered.connect(lambda _c=False, c=cmd: self.run_external_button(c))
                 tb.register(a, cmd, a)
-            a.setToolTip("%s%s" % (tip or a.text(), (" (%s)" % a.shortcut().toString()) if a.shortcut().toString()
+            a.setToolTip("%s%s" % (tr(tip) or a.text(), (" (%s)" % a.shortcut().toString()) if a.shortcut().toString()
                                    else ""))
         self.addToolBar(tb)
         self.toolbar = tb
@@ -529,12 +530,12 @@ class PixelCommander(QtWidgets.QMainWindow):
     # ------------------------------------------------------------ helpers
     def _need_local(self, p, what="This function"):
         if p.fs.kind == "ftp":
-            QtWidgets.QMessageBox.information(self, "PixelCommander",
-                                              "%s is not possible on FTP servers." % what)
+            QtWidgets.QMessageBox.information(self, tr("PixelCommander"),
+                                              tr("%s is not possible on FTP servers.") % what)
             return False
         if p.fs.kind == "archive":
-            QtWidgets.QMessageBox.information(self, "PixelCommander",
-                                              "%s is not possible in archives." % what)
+            QtWidgets.QMessageBox.information(self, tr("PixelCommander"),
+                                              tr("%s is not possible in archives.") % what)
             return False
         return True
 
@@ -587,7 +588,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             self.view_image(path, [x.path for x in panel.model.entries if not x.is_dir and x.path])
             return
         if is_executable_file(path):
-            if QtWidgets.QMessageBox.question(self, "Run", "Run program?\n%s" % path) == \
+            if QtWidgets.QMessageBox.question(self, tr("Run"), tr("Run program?\n%s") % path) == \
                     QtWidgets.QMessageBox.StandardButton.Yes:
                 subprocess.Popen([path], cwd=os.path.dirname(path), start_new_session=True)
             return
@@ -597,7 +598,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             tmp = panel.fs.extract_temp(entry.path)
         except Exception as ex:  # noqa: BLE001
-            QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
+            QtWidgets.QMessageBox.warning(self, tr("Archive"), str(ex))
             return
         open_default(tmp)
 
@@ -625,7 +626,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 path = p.fs.extract_temp(e.path)
             except Exception as ex:  # noqa: BLE001
-                QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Archive"), str(ex))
                 return
             self.view_image(path)
             return
@@ -644,7 +645,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 tmp = p.fs.extract_temp(e.path)
             except Exception as ex:  # noqa: BLE001
-                QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Archive"), str(ex))
                 return
             self.view_file(tmp)
             return
@@ -670,9 +671,9 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 path = p.fs.extract_temp(e.path)
             except Exception as ex:  # noqa: BLE001
-                QtWidgets.QMessageBox.warning(self, "Archive", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Archive"), str(ex))
                 return
-            QtWidgets.QMessageBox.information(self, "Archive", "The file was unpacked to a temporary folder.\nChanges are not written back to the archive:\n" + path)
+            QtWidgets.QMessageBox.information(self, tr("Archive"), tr("The file was unpacked to a temporary folder.\nChanges are not written back to the archive:\n") + path)
         self.open_editor(path)
 
     def open_editor(self, path):
@@ -691,8 +692,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         if not d:
             return
         e = p.current_entry()
-        name, ok = QtWidgets.QInputDialog.getText(self, "Edit new file", "File name:",
-                                                  text=e.name if e and not e.is_up and not e.is_dir else "new.txt")
+        name, ok = QtWidgets.QInputDialog.getText(self, tr("Edit new file"), tr("File name:"),
+                                                  text=e.name if e and not e.is_up and not e.is_dir else tr("new.txt"))
         if not ok or not name:
             return
         path = os.path.join(d, name)
@@ -701,7 +702,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 open(path, "a").close()
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Error", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Error"), str(ex))
                 return
         p.refresh()
         p.select_name(os.path.relpath(path, d).split("/")[0])
@@ -714,7 +715,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         apps = self._apps_for(paths[0])
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Open with")
+        dlg.setWindowTitle(tr("Open with"))
         lay = QtWidgets.QVBoxLayout(dlg)
         lst = QtWidgets.QListWidget()
         for name, exe, icon in apps:
@@ -723,7 +724,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             lst.addItem(it)
         lay.addWidget(lst)
         ed = QtWidgets.QLineEdit()
-        ed.setPlaceholderText("or own command (e.g. gimp)")
+        ed.setPlaceholderText(tr("or own command (e.g. gimp)"))
         lay.addWidget(ed)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -803,11 +804,11 @@ class PixelCommander(QtWidgets.QMainWindow):
             self._ftp_upload(src, entries, dst_panel)
             return
         if dst_panel.fs.kind == "ftp" and same_panel:
-            QtWidgets.QMessageBox.information(self, "Copy", "Copying within the FTP server is not possible.")
+            QtWidgets.QMessageBox.information(self, tr("Copy"), tr("Copying within the FTP server is not possible."))
             return
         if dst_panel.fs.kind == "archive" or (dst_panel.fs.kind == "results" and not same_panel):
             if dst_panel.fs.kind == "archive":
-                QtWidgets.QMessageBox.information(self, "Copy", "The target is an archive. Please use “Pack” (Alt+F5) to add files.")
+                QtWidgets.QMessageBox.information(self, tr("Copy"), tr("The target is an archive. Please use “Pack” (Alt+F5) to add files."))
                 return
         dest_dir = dst_panel.local_dir() or (src.local_dir() or os.path.expanduser("~"))
         if same_panel or (len(entries) == 1 and move and dst_panel is src):
@@ -850,17 +851,17 @@ class PixelCommander(QtWidgets.QMainWindow):
             # plain rename
             try:
                 if os.path.lexists(os.path.join(dest, new_name)) and QtWidgets.QMessageBox.question(
-                        self, "Rename", "%s exists. Overwrite?" % new_name) != \
+                        self, tr("Rename"), tr("%s exists. Overwrite?") % new_name) != \
                         QtWidgets.QMessageBox.StandardButton.Yes:
                     return
                 os.rename(sources[0], os.path.join(dest, new_name))
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Rename", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Rename"), str(ex))
             src.refresh()
             src.select_name(new_name)
             return
         if new_name and not move and os.path.dirname(sources[0]) == dest and new_name == os.path.basename(sources[0]):
-            QtWidgets.QMessageBox.warning(self, "Copy", "A file cannot be copied onto itself.")
+            QtWidgets.QMessageBox.warning(self, tr("Copy"), tr("A file cannot be copied onto itself."))
             return
         src.model.clear_marks()
         self._start_op("copy", "Move" if move else "Copy", sources=sources, dest_dir=dest,
@@ -868,9 +869,9 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def _ftp_upload(self, src, entries, dst_panel):
         if not src.fs.is_local:
-            QtWidgets.QMessageBox.information(self, "Upload", "Only local files can be uploaded.")
+            QtWidgets.QMessageBox.information(self, tr("Upload"), tr("Only local files can be uploaded."))
             return
-        if QtWidgets.QMessageBox.question(self, "Upload", "Upload %s to\n%s ?" % (
+        if QtWidgets.QMessageBox.question(self, tr("Upload"), tr("Upload %s to\n%s ?") % (
                 self._what(entries), dst_panel.location_text())) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         src.model.clear_marks()
@@ -890,7 +891,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         d = p.local_dir()
         if p.fs.kind == "ftp":
-            name, ok = QtWidgets.QInputDialog.getText(self, "New folder", "New folder on the server:")
+            name, ok = QtWidgets.QInputDialog.getText(self, tr("New folder"), tr("New folder on the server:"))
             name = name.strip().strip("/")
             if not ok or not name:
                 return
@@ -900,7 +901,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                     path = p.fs.join(path, part)
                     p.fs.mkdir(path)
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Create folder", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Create folder"), str(ex))
                 return
             p.refresh()
             p.select_name(name.split("/")[0])
@@ -911,8 +912,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         e = p.current_entry()
         default = e.name if e and not e.is_up and e.is_dir else (split_ext(e.name)[0] if e and not e.is_up else "")
         dlg = QtWidgets.QInputDialog(self)
-        dlg.setWindowTitle("New folder")
-        dlg.setLabelText("New folder (several levels allowed, e.g. a/b/c):")
+        dlg.setWindowTitle(tr("New folder"))
+        dlg.setLabelText(tr("New folder (several levels allowed, e.g. a/b/c):"))
         dlg.setTextValue(default)
         if not qexec(dlg):
             return
@@ -923,7 +924,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             os.makedirs(path)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Create folder", str(ex))
+            QtWidgets.QMessageBox.warning(self, tr("Create folder"), str(ex))
             return
         p.refresh()
         rel = os.path.relpath(path, d)
@@ -932,13 +933,13 @@ class PixelCommander(QtWidgets.QMainWindow):
     def _delete(self, permanent=False):
         p = self.active_panel()
         if p.fs.kind == "archive":
-            QtWidgets.QMessageBox.information(self, "Delete", "Deleting inside archives is not supported.")
+            QtWidgets.QMessageBox.information(self, tr("Delete"), tr("Deleting inside archives is not supported."))
             return
         entries = p.selected_entries()
         if not entries:
             return
         if p.fs.kind == "ftp":
-            if QtWidgets.QMessageBox.question(self, "Delete", "PERMANENTLY delete %s on the server?" %
+            if QtWidgets.QMessageBox.question(self, tr("Delete"), tr("PERMANENTLY delete %s on the server?") %
                                               self._what(entries)) != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             row = p.current_row()
@@ -988,18 +989,18 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         dest = target or panel.local_dir()
         if not dest:
-            QtWidgets.QMessageBox.information(self, "Drop", "Files cannot be dropped here.")
+            QtWidgets.QMessageBox.information(self, tr("Drop"), tr("Files cannot be dropped here."))
             return
         paths = [x for x in paths if os.path.dirname(x.rstrip("/")) != dest.rstrip("/") or action == "link"]
         if not paths:
             return
         if action == "ask":
             menu = QtWidgets.QMenu(self)
-            ca = menu.addAction(QtGui.QIcon.fromTheme("edit-copy"), "Copy here")
-            ma = menu.addAction(QtGui.QIcon.fromTheme("go-jump"), "Move here")
-            la = menu.addAction(QtGui.QIcon.fromTheme("insert-link"), "Create link here")
+            ca = menu.addAction(QtGui.QIcon.fromTheme("edit-copy"), tr("Copy here"))
+            ma = menu.addAction(QtGui.QIcon.fromTheme("go-jump"), tr("Move here"))
+            la = menu.addAction(QtGui.QIcon.fromTheme("insert-link"), tr("Create link here"))
             menu.addSeparator()
-            menu.addAction("Cancel")
+            menu.addAction(tr("Cancel"))
             r = qexec(menu, QtGui.QCursor.pos())
             action = {ca: "copy", ma: "move", la: "link"}.get(r)
             if not action:
@@ -1009,10 +1010,10 @@ class PixelCommander(QtWidgets.QMainWindow):
                 try:
                     os.symlink(x, os.path.join(dest, os.path.basename(x)))
                 except OSError as ex:
-                    QtWidgets.QMessageBox.warning(self, "Link", str(ex))
+                    QtWidgets.QMessageBox.warning(self, tr("Link"), str(ex))
             self._refresh_all()
             return
-        if config.get("confirm_drop", True) and QtWidgets.QMessageBox.question(self, "Drag & Drop", "%s %d item(s) to %s?" % (
+        if config.get("confirm_drop", True) and QtWidgets.QMessageBox.question(self, tr("Drag & Drop"), tr("%s %d item(s) to %s?") % (
                 "Move" if action == "move" else "Copy", len(paths), dest)) != \
                 QtWidgets.QMessageBox.StandardButton.Yes:
             return
@@ -1034,7 +1035,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         md.setData("x-special/gnome-copied-files", gnome.encode())
         md.setData("application/x-kde-cutselection", b"1" if cut else b"0")
         QtWidgets.QApplication.clipboard().setMimeData(md)
-        self.statusBar().showMessage("%d item(s) %s" % (len(paths), "ausgeschnitten" if cut else "kopiert"), 3000)
+        self.statusBar().showMessage(tr("%d item(s) %s") % (len(paths), "ausgeschnitten" if cut else "kopiert"), 3000)
 
     def cmd_CopyToClipboard(self):
         self._set_clip(False)
@@ -1073,7 +1074,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                     else:
                         shutil.copy2(x, tgt, follow_symlinks=False)
                 except OSError as ex:
-                    QtWidgets.QMessageBox.warning(self, "Paste", str(ex))
+                    QtWidgets.QMessageBox.warning(self, tr("Paste"), str(ex))
             paths = [x for x in paths if x not in same]
             p.refresh()
             if not paths:
@@ -1097,7 +1098,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         dlg = QtWidgets.QDialog(self)
         dlg.setWindowTitle(title)
         lay = QtWidgets.QVBoxLayout(dlg)
-        lay.addWidget(QtWidgets.QLabel("Mask, e.g. *.txt *.doc | *.bak   (folders: name/ )"))
+        lay.addWidget(QtWidgets.QLabel(tr("Mask, e.g. *.txt *.doc | *.bak   (folders: name/ )")))
         cb = QtWidgets.QComboBox()
         cb.setEditable(True)
         hist = config.get("select_history", []) or ["*.*"]
@@ -1106,7 +1107,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         cb.lineEdit().selectAll()
         cb.setMinimumWidth(360)
         lay.addWidget(cb)
-        dirs = QtWidgets.QCheckBox("Folders too")
+        dirs = QtWidgets.QCheckBox(tr("Folders too"))
         dirs.setChecked(bool(config.get("select_group_dirs", False)))
         lay.addWidget(dirs)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
@@ -1184,8 +1185,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         a.model.mark_where(lambda e: e.name in ma)
         b.model.mark_where(lambda e: e.name in mb)
         if not ma and not mb:
-            QtWidgets.QMessageBox.information(self, "Compare folders",
-                                              "The files in both folders are the same.")
+            QtWidgets.QMessageBox.information(self, tr("Compare folders"),
+                                              tr("The files in both folders are the same."))
 
     # ------------------------------------------------------------ archives
     def cmd_PackFiles(self):
@@ -1233,7 +1234,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         archives = [e.path for e in p.selected_entries() if not e.is_dir and vfs.is_archive_name(e.name)]
         if not archives:
-            QtWidgets.QMessageBox.information(self, "Unpack", "No archives marked.")
+            QtWidgets.QMessageBox.information(self, tr("Unpack"), tr("No archives marked."))
             return
         from .dialogs import UnpackDialog
         dlg = UnpackDialog("%d archive(s)" % len(archives), dest, self)
@@ -1273,7 +1274,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             except Exception as ex:  # noqa: BLE001
                 results.append("%s: ERROR %s" % (os.path.basename(a), ex))
         if results:
-            QtWidgets.QMessageBox.information(self, "Test archive", "\n".join(results))
+            QtWidgets.QMessageBox.information(self, tr("Test archive"), "\n".join(results))
 
     # ------------------------------------------------------------ tools
     def cmd_MultiRenameFiles(self):
@@ -1343,7 +1344,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         if qexec(dlg):
             err = dlg.apply()
             if err:
-                QtWidgets.QMessageBox.warning(self, "Attributes", "\n".join(err[:30]))
+                QtWidgets.QMessageBox.warning(self, tr("Attributes"), "\n".join(err[:30]))
             p.refresh()
 
     def cmd_Properties(self):
@@ -1370,7 +1371,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 dlg.create()
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Link", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Link"), str(ex))
             self._refresh_all()
 
     def cmd_CRCCreate(self):
@@ -1401,7 +1402,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             try:
                 split_file(e.path, dlg.dest.text(), dlg.part_size(), dlg.crc.isChecked(), self)
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Split", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Split"), str(ex))
             self._refresh_all()
 
     def cmd_CombineFiles(self):
@@ -1413,7 +1414,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             combine_files(e.path, self.other_panel().local_dir() or p.local_dir(), self)
         except OSError as ex:
-            QtWidgets.QMessageBox.warning(self, "Combine", str(ex))
+            QtWidgets.QMessageBox.warning(self, tr("Combine"), str(ex))
         self._refresh_all()
 
     def cmd_CalcSpace(self):
@@ -1439,8 +1440,8 @@ class PixelCommander(QtWidgets.QMainWindow):
             a.triggered.connect(lambda _c=False, path=item.get("path"): self._hot_go(path))
         if config.get("hotlist"):
             menu.addSeparator()
-        menu.addAction(QtGui.QIcon.fromTheme("list-add"), "Add current folder", self._hot_add)
-        menu.addAction("Configure…", self.cmd_ConfigHotlist)
+        menu.addAction(QtGui.QIcon.fromTheme("list-add"), tr("Add current folder"), self._hot_add)
+        menu.addAction(tr("Configure…"), self.cmd_ConfigHotlist)
         pos = p.path_edit.mapToGlobal(QtCore.QPoint(0, p.path_edit.height()))
         qexec(menu, pos)
 
@@ -1454,7 +1455,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         loc = p.location()
         if p.fs.kind == "results":
             return
-        title, ok = QtWidgets.QInputDialog.getText(self, "Hotlist", "Title:",
+        title, ok = QtWidgets.QInputDialog.getText(self, tr("Hotlist"), tr("Title:"),
                                                    text=os.path.basename(loc.rstrip("/")) or loc)
         if ok:
             config["hotlist"] = config.get("hotlist", []) + [{"title": title or loc, "path": loc}]
@@ -1526,7 +1527,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         d = p.local_dir() or os.path.expanduser("~")
         if not open_terminal(d):
-            QtWidgets.QMessageBox.warning(self, "Terminal", "Could not start terminal “%s”."
+            QtWidgets.QMessageBox.warning(self, tr("Terminal"), tr("Could not start terminal “%s”.")
                                           % config.get("terminal"))
 
     def run_in_terminal(self, path):
@@ -1618,7 +1619,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                 if found:
                     p.set_location(found)
                 else:
-                    QtWidgets.QMessageBox.warning(self, "cd", "Folder not found:\n%s" % full)
+                    QtWidgets.QMessageBox.warning(self, tr("cd"), tr("Folder not found:\n%s") % full)
             p.activate(focus=True)
             return
         if in_terminal:
@@ -1628,7 +1629,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                 subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, "Run", str(ex))
+                QtWidgets.QMessageBox.warning(self, tr("Run"), str(ex))
         p.activate(focus=True)
         QtCore.QTimer.singleShot(800, p.refresh)
 
@@ -1667,7 +1668,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             subprocess.Popen(out, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL)
         except (OSError, ValueError) as ex:
-            QtWidgets.QMessageBox.warning(self, "Button", str(ex))
+            QtWidgets.QMessageBox.warning(self, tr("Button"), str(ex))
 
     def drop_on_button(self, action, paths, index):
         tb = self.toolbar
@@ -1689,7 +1690,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             elif cmd == "cm_OpenTerminal":
                 open_terminal(paths[0] if os.path.isdir(paths[0]) else os.path.dirname(paths[0]))
             else:
-                self.statusBar().showMessage("Files cannot be dropped on this button. Drop on an empty spot to create a new button.", 4000)
+                self.statusBar().showMessage(tr("Files cannot be dropped on this button. Drop on an empty spot to create a new button."), 4000)
             return
         buttons = list(config.get("buttons", []))
         index = max(0, min(index, len(buttons)))
@@ -1700,7 +1701,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         config.save()
         self._build_buttonbar()
         self.apply_settings()
-        self.statusBar().showMessage("%d button(s) added" % len(paths), 3000)
+        self.statusBar().showMessage(tr("%d button(s) added") % len(paths), 3000)
 
     def edit_button(self, index):
         buttons = list(config.get("buttons", []))
@@ -1708,13 +1709,13 @@ class PixelCommander(QtWidgets.QMainWindow):
             return
         cmd, icon, tip = (list(buttons[index]) + ["", "", ""])[:3]
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Edit button")
+        dlg.setWindowTitle(tr("Edit button"))
         f = QtWidgets.QFormLayout(dlg)
         ce = QtWidgets.QLineEdit(cmd)
-        ce.setToolTip("cm_… = internal command, cd:/path = change folder, otherwise program (%s = file)")
+        ce.setToolTip(tr("cm_… = internal command, cd:/path = change folder, otherwise program (%s = file)"))
         ie = QtWidgets.QLineEdit(icon)
         te = QtWidgets.QLineEdit(tip)
-        f.addRow("Command:", ce)
+        f.addRow(tr("Command:"), ce)
         irow = QtWidgets.QHBoxLayout()
         prev = QtWidgets.QLabel()
         prev.setFixedSize(28, 28)
@@ -1724,7 +1725,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             prev.setPixmap(ic.pixmap(24, 24) if not ic.isNull() else QtGui.QPixmap())
         ie.textChanged.connect(upd_prev)
         upd_prev()
-        pick = QtWidgets.QPushButton("Choose…")
+        pick = QtWidgets.QPushButton(tr("Choose…"))
 
         def do_pick():
             r = pick_icon(ie.text().strip(), dlg)
@@ -1734,8 +1735,8 @@ class PixelCommander(QtWidgets.QMainWindow):
         irow.addWidget(prev)
         irow.addWidget(ie, 1)
         irow.addWidget(pick)
-        f.addRow("Icon:", irow)
-        f.addRow("Tooltip:", te)
+        f.addRow(tr("Icon:"), irow)
+        f.addRow(tr("Tooltip:"), te)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
@@ -1767,7 +1768,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         try:
             port = int(port) if port else (22 if scheme == "sftp" else 21)
         except ValueError:
-            QtWidgets.QMessageBox.warning(self, title, "Invalid port: %s" % port)
+            QtWidgets.QMessageBox.warning(self, title, tr("Invalid port: %s") % port)
             return
         if scheme == "sftp":
             fs = sftpfs.SftpFS(host, port, user, password)
@@ -1781,16 +1782,16 @@ class PixelCommander(QtWidgets.QMainWindow):
             except sftpfs.UnknownHostKey as ex:
                 QtWidgets.QApplication.restoreOverrideCursor()
                 if QtWidgets.QMessageBox.question(
-                        self, title, "%s\n\nTrust the server and save the key to ~/.ssh/known_hosts?" % ex) != QtWidgets.QMessageBox.StandardButton.Yes:
+                        self, title, tr("%s\n\nTrust the server and save the key to ~/.ssh/known_hosts?") % ex) != QtWidgets.QMessageBox.StandardButton.Yes:
                     return
                 try:
                     fs.trust_key(ex.key)
                 except OSError as ex2:
-                    QtWidgets.QMessageBox.warning(self, title, "known_hosts not writable:\n%s" % ex2)
+                    QtWidgets.QMessageBox.warning(self, title, tr("known_hosts not writable:\n%s") % ex2)
                     return
                 continue
             except OSError as ex:
-                QtWidgets.QMessageBox.warning(self, title, "Connection failed:\n%s" % ex)
+                QtWidgets.QMessageBox.warning(self, title, tr("Connection failed:\n%s") % ex)
                 return
             finally:
                 QtWidgets.QApplication.restoreOverrideCursor()
@@ -1807,28 +1808,28 @@ class PixelCommander(QtWidgets.QMainWindow):
     def cmd_ConnectNetwork(self):
         gio = shutil.which("gio")
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Network connection")
+        dlg.setWindowTitle(tr("Network connection"))
         f = QtWidgets.QFormLayout(dlg)
         proto = QtWidgets.QComboBox()
         proto.addItems(["sftp", "ftp", "ftps", "smb", "dav", "davs", "nfs", "afp"])
         host = QtWidgets.QLineEdit()
         port = QtWidgets.QLineEdit()
-        port.setPlaceholderText("Default")
+        port.setPlaceholderText(tr("Default"))
         path = QtWidgets.QLineEdit()
         user = QtWidgets.QLineEdit(os.environ.get("USER", ""))
-        user.setPlaceholderText("empty = anonymous (FTP)")
+        user.setPlaceholderText(tr("empty = anonymous (FTP)"))
         pw = QtWidgets.QLineEdit()
         pw.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
         hist = QtWidgets.QComboBox()
         hist.addItem("")
         hist.addItems(config.get("net_history", []))
-        f.addRow("Recent:", hist)
-        f.addRow("Protocol:", proto)
-        f.addRow("Server:", host)
-        f.addRow("Port:", port)
-        f.addRow("Path/share:", path)
-        f.addRow("User:", user)
-        f.addRow("Password:", pw)
+        f.addRow(tr("Recent:"), hist)
+        f.addRow(tr("Protocol:"), proto)
+        f.addRow(tr("Server:"), host)
+        f.addRow(tr("Port:"), port)
+        f.addRow(tr("Path/share:"), path)
+        f.addRow(tr("User:"), user)
+        f.addRow(tr("Password:"), pw)
 
         def from_hist(t):
             if not t:
@@ -1841,7 +1842,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             user.setText(u.userName())
         hist.currentTextChanged.connect(from_hist)
         from . import sftpfs
-        f.addRow(QtWidgets.QLabel("SFTP (SSH)%s, FTP/FTPS: direct connection. Other protocols via GVFS (gio mount).\nSFTP: empty password = SSH key / ssh-agent." %
+        f.addRow(QtWidgets.QLabel(tr("SFTP (SSH)%s, FTP/FTPS: direct connection. Other protocols via GVFS (gio mount).\nSFTP: empty password = SSH key / ssh-agent.") %
                                   ("" if sftpfs.available() else " – via GVFS, because python3-paramiko is missing")))
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
                                         QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -1855,7 +1856,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                               pw.text(), path.text().strip())
             return
         if not gio:
-            QtWidgets.QMessageBox.warning(self, "Network", "“gio” was not found (package gvfs / libglib2.0-bin).")
+            QtWidgets.QMessageBox.warning(self, tr("Network"), tr("“gio” was not found (package gvfs / libglib2.0-bin)."))
             return
         url = "%s://%s%s%s%s" % (proto.currentText(), (user.text() + "@") if user.text() else "",
                                  host.text().strip(), (":" + port.text().strip()) if port.text().strip() else "",
@@ -1874,7 +1875,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         gvfs = gvfs_dir()
         if r is not None and r.returncode != 0 and "already mounted" not in (r.stderr or "").lower() \
                 and "already mounted" not in (r.stderr or ""):
-            QtWidgets.QMessageBox.warning(self, "Network", "Connection failed:\n%s" % (r.stderr or r.stdout))
+            QtWidgets.QMessageBox.warning(self, tr("Network"), tr("Connection failed:\n%s") % (r.stderr or r.stdout))
             return
         after = set(os.listdir(gvfs)) if os.path.isdir(gvfs) else set()
         new = sorted(after - before)
@@ -1890,7 +1891,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             for tp in (self.left, self.right):
                 tp.drivebar.reload()
         else:
-            QtWidgets.QMessageBox.information(self, "Network", "Connected, but no FUSE path found (is gvfs-fuse installed?).")
+            QtWidgets.QMessageBox.information(self, tr("Network"), tr("Connected, but no FUSE path found (is gvfs-fuse installed?)."))
 
     def cmd_DisconnectNetwork(self):
         gvfs = gvfs_dir()
@@ -1901,9 +1902,9 @@ class PixelCommander(QtWidgets.QMainWindow):
         from . import ftpfs
         ftps = {c.base_url: c for c in ftpfs.connections()}
         if not mounts and not ftps:
-            QtWidgets.QMessageBox.information(self, "Network", "No network connections.")
+            QtWidgets.QMessageBox.information(self, tr("Network"), tr("No network connections."))
             return
-        item, ok = QtWidgets.QInputDialog.getItem(self, "Disconnect", "Connection:",
+        item, ok = QtWidgets.QInputDialog.getItem(self, tr("Disconnect"), tr("Connection:"),
                                                   list(ftps) + mounts, 0, False)
         if not ok:
             return
@@ -1920,7 +1921,7 @@ class PixelCommander(QtWidgets.QMainWindow):
                     p.set_location(os.path.expanduser("~"))
         r = subprocess.run(["gio", "mount", "-u", os.path.join(gvfs, item)], capture_output=True, text=True)
         if r.returncode != 0:
-            QtWidgets.QMessageBox.warning(self, "Network", r.stderr)
+            QtWidgets.QMessageBox.warning(self, tr("Network"), r.stderr)
         for tp in (self.left, self.right):
             tp.drivebar.reload()
 
@@ -1998,7 +1999,7 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def cmd_UserFilter(self):
         p = self.active_panel()
-        m, ok = QtWidgets.QInputDialog.getText(self, "Filter", "Show only files matching (e.g. *.jpg):",
+        m, ok = QtWidgets.QInputDialog.getText(self, tr("Filter"), tr("Show only files matching (e.g. *.jpg):"),
                                                text=p.filter_edit.text() or "*.*")
         if ok:
             p.filter_edit.show()
@@ -2054,7 +2055,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         on = not (p.locked and not p.lock_nav)
         tp.set_locked(p, on)
-        self.statusBar().showMessage("Tab %s" % ("locked – changing folder opens a new tab" if on
+        self.statusBar().showMessage(tr("Tab %s") % ("locked – changing folder opens a new tab" if on
                                                   else "entsperrt"), 3000)
 
     def cmd_LockTabNav(self):
@@ -2062,7 +2063,7 @@ class PixelCommander(QtWidgets.QMainWindow):
         p = self.active_panel()
         on = not (p.locked and p.lock_nav)
         tp.set_locked(p, on, nav=True)
-        self.statusBar().showMessage("Tab %s" % (
+        self.statusBar().showMessage(tr("Tab %s") % (
             "locked, folder changes allowed – returns on re-activation to " + (p.lock_path or "")
             if on else "entsperrt"), 4000)
 
@@ -2083,7 +2084,7 @@ class PixelCommander(QtWidgets.QMainWindow):
     # ------------------------------------------------------------ config / help
     def cmd_Config(self):
         from .dialogs import SettingsDialog
-        cmds = {n: (v[0], v[1], v[2]) for n, v in COMMANDS.items() if n in self.actions}
+        cmds = {n: (tr(v[0]), v[1], v[2]) for n, v in COMMANDS.items() if n in self.actions}
         dlg = SettingsDialog(cmds, self)
         if qexec(dlg):
             dlg.apply()
@@ -2096,14 +2097,14 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def cmd_SaveSettings(self):
         self.save_state()
-        self.statusBar().showMessage("Settings saved", 2000)
+        self.statusBar().showMessage(tr("Settings saved"), 2000)
 
     def cmd_Keyboard(self):
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Keyboard shortcuts")
+        dlg.setWindowTitle(tr("Keyboard shortcuts"))
         lay = QtWidgets.QVBoxLayout(dlg)
         t = QtWidgets.QTableWidget(0, 2)
-        t.setHorizontalHeaderLabels(["Key", "Function"])
+        t.setHorizontalHeaderLabels([tr("Key"), tr("Function")])
         t.horizontalHeader().setStretchLastSection(True)
         t.verticalHeader().hide()
         rows = [(a.shortcut().toString(), a.text()) for n, a in self.actions.items() if a.shortcut().toString()]
@@ -2136,8 +2137,8 @@ class PixelCommander(QtWidgets.QMainWindow):
     def cmd_About(self):
         import sys
         from .qt import QT6
-        QtWidgets.QMessageBox.about(self, "About PixelCommander", (
-            "<h2>PixelCommander %s</h2>"
+        QtWidgets.QMessageBox.about(self, tr("About PixelCommander"), (
+            tr("<h2>PixelCommander %s</h2>"
             "<p>Two-panel file manager for Linux and Windows.</p>"
             "<p><b>Author:</b> Random Pixel Studios<br>"
             "<b>Website:</b> <a href='%s'>%s</a></p>"
@@ -2145,7 +2146,7 @@ class PixelCommander(QtWidgets.QMainWindow):
             "<small>Permission is hereby granted, free of charge, to any person obtaining a copy of this software "
             "to deal in the software without restriction. The software is provided \"as is\", without warranty "
             "of any kind. See <a href='%s/blob/main/LICENSE'>LICENSE</a> for the full text.</small></p>"
-            "<p><small>Python %s, %s %s</small></p>" % (
+            "<p><small>Python %s, %s %s</small></p>") % (
                 __version__, GITHUB_URL, GITHUB_URL.replace("https://", ""), GITHUB_URL,
                 ".".join(map(str, sys.version_info[:3])), "PyQt6" if QT6 else "PyQt5", QtCore.PYQT_VERSION_STR)))
 
@@ -2157,26 +2158,35 @@ class PixelCommander(QtWidgets.QMainWindow):
         if getattr(self, "_update_thread", None) is not None:
             return
         if not silent:
-            self.statusBar().showMessage("Checking for updates…", 3000)
-        t = UpdateCheck(self)
-        t.finished_check.connect(lambda tag, err, s=silent: self._update_result(tag, err, s))
-        t.finished.connect(lambda: setattr(self, "_update_thread", None))
-        self._update_thread = t
-        t.start()
+            self.statusBar().showMessage(tr("Checking for updates…"), 3000)
+        import threading
+        result = {}
+        threading.Thread(target=fetch_latest_release, args=(result,), daemon=True).start()
+        timer = QtCore.QTimer(self)
+        self._update_thread = timer
+
+        def poll():
+            if result.get("done"):
+                timer.stop()
+                timer.deleteLater()
+                self._update_thread = None
+                self._update_result(result["tag"], result["error"], silent)
+        timer.timeout.connect(poll)
+        timer.start(250)
 
     def _update_result(self, tag, err, silent):
         mb = QtWidgets.QMessageBox
         if err:
             if not silent:
-                mb.warning(self, "Check for updates", "Could not check for updates:\n%s" % err)
+                mb.warning(self, tr("Check for updates"), tr("Could not check for updates:\n%s") % err)
             return
         if _version_tuple(tag) > _version_tuple(__version__):
-            if mb.question(self, "Update available",
-                           "A new version of PixelCommander is available: %s\n(installed: %s)\n\n"
-                           "Open the download page on GitHub?" % (tag, __version__)) == mb.StandardButton.Yes:
+            if mb.question(self, tr("Update available"),
+                           tr("A new version of PixelCommander is available: %s\n(installed: %s)\n\n"
+                           "Open the download page on GitHub?") % (tag, __version__)) == mb.StandardButton.Yes:
                 QtGui.QDesktopServices.openUrl(QtCore.QUrl(GITHUB_URL + "/releases/latest"))
         elif not silent:
-            mb.information(self, "Check for updates", "No updates available.\nPixelCommander %s is the latest version."
+            mb.information(self, tr("Check for updates"), tr("No updates available.\nPixelCommander %s is the latest version.")
                            % __version__)
 
     def button_target(self, cmd):
@@ -2200,7 +2210,7 @@ class PixelCommander(QtWidgets.QMainWindow):
     def goto_button_target(self, cmd):
         target = self.button_target(cmd)
         if not target or not os.path.exists(target):
-            QtWidgets.QMessageBox.warning(self, "Go to target", "Target not found:\n%s" % (target or cmd))
+            QtWidgets.QMessageBox.warning(self, tr("Go to target"), tr("Target not found:\n%s") % (target or cmd))
             return
         p = self.active_panel()
         target = target.rstrip("/") or "/"
@@ -2216,9 +2226,9 @@ class PixelCommander(QtWidgets.QMainWindow):
         menu = QtWidgets.QMenu(self)
         e = panel.current_entry()
         if not background and e and not e.is_up:
-            menu.addAction(QtGui.QIcon.fromTheme("document-open"), "Open", panel.open_current)
+            menu.addAction(QtGui.QIcon.fromTheme("document-open"), tr("Open"), panel.open_current)
             if panel.fs.is_local and not e.is_dir:
-                menu.addAction("Open with…", self.cmd_OpenWith)
+                menu.addAction(tr("Open with…"), self.cmd_OpenWith)
             menu.addSeparator()
             for n in ("cm_View", "cm_Edit"):
                 if not e.is_dir or n == "cm_View":
@@ -2258,11 +2268,11 @@ class PixelCommander(QtWidgets.QMainWindow):
 
     def closeEvent(self, e):
         if config.get("confirm_exit") and QtWidgets.QMessageBox.question(
-                self, "Exit", "Exit PixelCommander?") != QtWidgets.QMessageBox.StandardButton.Yes:
+                self, tr("Exit"), tr("Exit PixelCommander?")) != QtWidgets.QMessageBox.StandardButton.Yes:
             e.ignore()
             return
         if fileops._running:
-            if QtWidgets.QMessageBox.question(self, "Exit", "File operations are still running. Exit anyway?") \
+            if QtWidgets.QMessageBox.question(self, tr("Exit"), tr("File operations are still running. Exit anyway?")) \
                     != QtWidgets.QMessageBox.StandardButton.Yes:
                 e.ignore()
                 return
@@ -2289,21 +2299,21 @@ def _version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
 
 
-class UpdateCheck(QtCore.QThread):
-    finished_check = Signal(str, str)  # tag, error
-
-    def run(self):
-        import json
-        import urllib.request
-        try:
-            req = urllib.request.Request(
-                "https://api.github.com/repos/RandomPixelStudios/PixelCommander/releases/latest",
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "PixelCommander/" + __version__})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                tag = json.load(r).get("tag_name", "")
-            self.finished_check.emit(tag, "" if tag else "no release found")
-        except Exception as e:  # noqa: BLE001
-            self.finished_check.emit("", str(e))
+def fetch_latest_release(result):
+    """Runs in a daemon thread (never blocks quitting); fills result["tag"] / result["error"]."""
+    import json
+    import urllib.request
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/RandomPixelStudios/PixelCommander/releases/latest",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "PixelCommander/" + __version__})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            tag = json.load(r).get("tag_name", "")
+        result["error"] = "" if tag else "no release found"
+        result["tag"] = tag
+    except Exception as e:  # noqa: BLE001
+        result["tag"], result["error"] = "", str(e) or e.__class__.__name__
+    result["done"] = True
 
 
 class ButtonBar(QtWidgets.QToolBar):
@@ -2345,9 +2355,9 @@ class ButtonBar(QtWidgets.QToolBar):
             a = self.actionAt(event_pos(e))
             cmd = self.cmd_of.get(a) if a is not None else None
             if cmd and cmd != "-":
-                self.main.statusBar().showMessage("Release: run with “%s”" % (a.text() or cmd), 1000)
+                self.main.statusBar().showMessage(tr("Release: run with “%s”") % (a.text() or cmd), 1000)
             else:
-                self.main.statusBar().showMessage("Release: add as new button", 1000)
+                self.main.statusBar().showMessage(tr("Release: add as new button"), 1000)
 
     def dropEvent(self, e):
         paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
@@ -2368,17 +2378,17 @@ class ButtonBar(QtWidgets.QToolBar):
         if i >= 0 and self.cmd_of.get(a) != "-":
             cmd = self.cmd_of.get(a)
             if cmd and not cmd.startswith("cm_") and self.main.button_target(cmd):
-                menu.addAction(QtGui.QIcon.fromTheme("go-jump"), "Go to target",
+                menu.addAction(QtGui.QIcon.fromTheme("go-jump"), tr("Go to target"),
                                lambda c=cmd: self.main.goto_button_target(c))
                 menu.addSeparator()
-            menu.addAction("Edit button…", lambda: self.main.edit_button(i))
+            menu.addAction(tr("Edit button…"), lambda: self.main.edit_button(i))
         if i >= 0:
-            menu.addAction("Remove", lambda: self.main.remove_button(i))
-        menu.addAction("Insert separator", lambda: self.main.remove_button(i if i >= 0 else len(self.entries),
+            menu.addAction(tr("Remove"), lambda: self.main.remove_button(i))
+        menu.addAction(tr("Insert separator"), lambda: self.main.remove_button(i if i >= 0 else len(self.entries),
                                                                               sep=True))
         menu.addSeparator()
-        menu.addAction("Configure button bar…", self.main.cmd_Config)
-        menu.addAction("Tip: drag files/programs here = new button").setEnabled(False)
+        menu.addAction(tr("Configure button bar…"), self.main.cmd_Config)
+        menu.addAction(tr("Tip: drag files/programs here = new button")).setEnabled(False)
         qexec(menu, self.mapToGlobal(pos))
 
 

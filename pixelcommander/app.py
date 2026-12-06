@@ -22,6 +22,12 @@ def main():
     app = QtWidgets.QApplication(sys.argv)
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
+    from .config import config
+    from .utils import apply_theme
+    from . import setup_wizard
+    apply_theme(config.get("theme", "system"))
+    if not setup_wizard.run_if_needed():
+        return
     from .mainwindow import PixelCommander
     w = PixelCommander(os.path.abspath(args.left) if args.left else None,
                        os.path.abspath(args.right) if args.right else None)

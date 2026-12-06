@@ -1,4 +1,5 @@
 """Lister (F3): internal viewer for text, hex, binary and images; also used for Quick View (Ctrl+Q)."""
+from .i18n import tr
 import os
 
 from .qt import QtCore, QtGui, QtWidgets, Qt, qexec, QAction, QActionGroup
@@ -78,7 +79,7 @@ class ListerWidget(QtWidgets.QWidget):
                         n_files += 1
             except OSError:
                 pass
-            self.info.setText("<b>%s</b><br><br>Folder<br>%d file(s), %d subfolder(s)" % (
+            self.info.setText(tr("<b>%s</b><br><br>Folder<br>%d file(s), %d subfolder(s)") % (
                 os.path.basename(path).replace("<", "&lt;"), n_files, n_dirs))
             self.stack.setCurrentWidget(self.info)
             return
@@ -98,7 +99,7 @@ class ListerWidget(QtWidgets.QWidget):
                 self.data = fh.read(MAX_TEXT)
             self.truncated = size > MAX_TEXT
         except OSError as ex:
-            self.info.setText("Cannot read file:\n%s" % ex)
+            self.info.setText(tr("Cannot read file:\n%s") % ex)
             self.stack.setCurrentWidget(self.info)
             return
         if self.mode == "image":
@@ -227,7 +228,7 @@ class Lister(QtWidgets.QMainWindow):
 
     def _build_menu(self):
         mb = self.menuBar()
-        m = mb.addMenu("&File")
+        m = mb.addMenu(tr("&File"))
         self._act(m, "&Next file", lambda: self.step(1), "N")
         self._act(m, "&Previous file", lambda: self.step(-1), "P")
         self._act(m, "Open with default application", self.open_external)
@@ -235,7 +236,7 @@ class Lister(QtWidgets.QMainWindow):
         m.addSeparator()
         self._act(m, "Close", self.close, "Esc")
         self._act(m, "Close ", self.close, "Q")
-        e = mb.addMenu("&Edit")
+        e = mb.addMenu(tr("&Edit"))
         self._act(e, "Copy", lambda: self.w.text.copy(), "Ctrl+C")
         self._act(e, "Select all", lambda: self.w.text.selectAll(), "Ctrl+A")
         e.addSeparator()
@@ -243,7 +244,7 @@ class Lister(QtWidgets.QMainWindow):
         self._act(e, "Find…", self.ask_find, "Ctrl+F")
         self._act(e, "Find next", lambda: self.w.find(), "F3")
         self._act(e, "Search backwards", lambda: self.w.find(backward=True), "Shift+F3")
-        o = mb.addMenu("&Options")
+        o = mb.addMenu(tr("&Options"))
         grp = QActionGroup(self)
         self.mode_actions = {}
         for key, (mode, label) in zip("1234", [("text", "&Text"), ("binary", "&Binary"), ("hex", "&Hex"),
@@ -259,7 +260,7 @@ class Lister(QtWidgets.QMainWindow):
         self._act(o, "Zoom in", lambda: self.zoom(1.25), "+")
         self._act(o, "Zoom out", lambda: self.zoom(0.8), "-")
         o.addSeparator()
-        enc = o.addMenu("&Encoding")
+        enc = o.addMenu(tr("&Encoding"))
         eg = QActionGroup(self)
         for name in ENCODINGS:
             a = self._act(enc, name, lambda _c=False, n=name: self.set_encoding(n), checkable=True)
@@ -271,12 +272,12 @@ class Lister(QtWidgets.QMainWindow):
     def load(self, path):
         self.path = path
         self.w.load(path)
-        self.setWindowTitle("Lister (read-only) – [%s]" % path)
+        self.setWindowTitle(tr("Lister (read-only) – [%s]") % path)
         if self.w.mode in self.mode_actions:
             self.mode_actions[self.w.mode].setChecked(True)
         try:
             st = os.stat(path)
-            self.status.showMessage("View only – F4 opens the editor   |   %s   %s   %s" % (
+            self.status.showMessage(tr("View only – F4 opens the editor   |   %s   %s   %s") % (
                 path, human_size(st.st_size), format_time(st.st_mtime)))
         except OSError:
             pass
@@ -316,13 +317,13 @@ class Lister(QtWidgets.QMainWindow):
 
     def ask_find(self):
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Find")
+        dlg.setWindowTitle(tr("Find"))
         lay = QtWidgets.QFormLayout(dlg)
         ed = QtWidgets.QLineEdit(self.w.search_text)
-        case = QtWidgets.QCheckBox("Case sensitive")
+        case = QtWidgets.QCheckBox(tr("Case sensitive"))
         case.setChecked(self.w.search_case)
-        back = QtWidgets.QCheckBox("Search backwards")
-        lay.addRow("Search for:", ed)
+        back = QtWidgets.QCheckBox(tr("Search backwards"))
+        lay.addRow(tr("Search for:"), ed)
         lay.addRow(case)
         lay.addRow(back)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
@@ -333,7 +334,7 @@ class Lister(QtWidgets.QMainWindow):
         if qexec(dlg):
             self.w.search_case = case.isChecked()
             if not self.w.find(ed.text(), back.isChecked()):
-                self.status.showMessage("“%s” not found" % ed.text(), 3000)
+                self.status.showMessage(tr("“%s” not found") % ed.text(), 3000)
 
     def edit_file(self):
         from .editor import Editor
