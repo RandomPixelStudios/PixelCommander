@@ -12,6 +12,9 @@ from .utils import apply_theme, installed_terminals
 
 GITHUB_URL = "https://github.com/RandomPixelStudios/PixelCommander"
 ACCENT = "#ff7a1a"
+# raise to show the setup once more to everybody (older "setup_done" flags are ignored on purpose:
+# a 2.0.0 test build marked upgraded 1.x configs as done without showing the setup)
+SETUP_VERSION = 2
 
 LICENSE_TEXT = """MIT License
 
@@ -330,6 +333,7 @@ class SetupWizard(QtWidgets.QDialog):
             config["terminal"] = self.terminal
         config["theme"] = self.theme
         config["setup_done"] = True
+        config["setup_version"] = SETUP_VERSION
         config.save()
         if self.default_fm:
             ok, msg = set_default_file_manager()
@@ -403,7 +407,7 @@ def _set_default_windows():
 
 def run_if_needed():
     """Show the setup on the very first start. Returns False if the user closed it (then the app quits)."""
-    if config.get("setup_done"):
+    if (config.get("setup_version") or 0) >= SETUP_VERSION:
         return True
     w = SetupWizard()
     return qexec(w) == 1
