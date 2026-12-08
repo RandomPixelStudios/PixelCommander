@@ -23,6 +23,7 @@ mod windows;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
     if std::env::args().any(|a| a == "--version") { println!("PixelCommander {}", env!("CARGO_PKG_VERSION")); return; }
+    if std::env::args().any(|a| a == "--self-test") { std::process::exit(self_test()); }
     i18n::set_language(&config::s("language"));
     let (w, h) = (config::get("window_size").get(0).and_then(|v| v.as_f64()).unwrap_or(1150.0) as f32, config::get("window_size").get(1).and_then(|v| v.as_f64()).unwrap_or(740.0) as f32);
     let mut spec = pixelui::WindowSpec::new("PixelCommander", w, h).maximized(config::b("maximized"));
@@ -34,4 +35,20 @@ fn main() {
         if first_start { app.dialogs.push(dialogs::Dialog::setup_wizard()); }
         app
     });
+}
+
+/// Non-GUI check used by the installer tests: config, translations, drives, folder listing, icons.
+fn self_test() -> i32 {
+    println!("PixelCommander {} self-test", env!("CARGO_PKG_VERSION"));
+    println!("config: {} (portable: {})", config::config_file().display(), config::portable());
+    i18n::set_language("de");
+    println!("i18n: Copy -> {}", i18n::tr("Copy"));
+    let drives = util::drive_letters();
+    println!("drives: {}", drives.iter().map(|d| d.path.clone()).collect::<Vec<_>>().join(" "));
+    let home = config::home();
+    let n = match std::fs::read_dir(&home) { Ok(r) => r.count(), Err(e) => { eprintln!("cannot list {}: {e}", home.display()); return 1; } };
+    println!("home: {} ({n} entries)", home.display());
+    if icons::app_icon().is_none() { eprintln!("app icon missing"); return 1; }
+    println!("self-test ok");
+    0
 }

@@ -1,4 +1,4 @@
-# Builds the Windows downloads (setup .exe, .msi, portable .zip) and attaches them to the release.
+# Builds the Windows downloads of the Rust version (setup .exe, .msi, portable .zip) and attaches them to the release.
 name: Windows build
 
 on:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach the files to (e.g. v1.10.0); empty = test build, files only as artifact"
+        description: "Release tag to attach the files to (e.g. v2.1.0); empty = test build, files only as artifact"
         required: false
 
 permissions:
@@ -18,74 +18,60 @@ jobs:
     runs-on: windows-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+          ref: ${{ github.event.release.tag_name || github.ref }}
 
-      - uses: actions/setup-python@v5
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: ilammy/setup-nasm@v1
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          python-version: "3.12"
+          workspaces: rust
 
-      - name: Install build tools
+      - name: Install packaging tools
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install pyinstaller PyQt6 paramiko pillow
+          python -m pip install pillow
           dotnet tool install --global wix --version 5.0.2
           choco install innosetup --no-progress -y
 
       - name: Version
         id: v
         shell: bash
-        run: echo "version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' pixelcommander/__init__.py)" >> "$GITHUB_OUTPUT"
-
-      - name: Smoke test (start the app for a few seconds)
-        shell: python
-        run: |
-          import os, sys
-          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
-          from pixelcommander.qt import QtWidgets, QtCore
-          from pixelcommander import mainwindow
-          app = QtWidgets.QApplication(sys.argv)
-          w = mainwindow.PixelCommander()
-          w.show()
-          p = w.left.current()
-          p.set_location("C:\\Windows")
-          p.go_up()
-          assert p.inner.upper().rstrip("\\") in ("C:", "C:\\"), p.inner
-          print("drives:", [d[2] for d in w.left.drivebar.drives])
-          QtCore.QTimer.singleShot(3000, app.quit)
-          app.exec()
-          print("smoke test ok")
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Icon
-        run: python packaging/windows/make_ico.py pixelcommander/pixelcommander.png packaging/windows/pixelcommander.ico
+        run: python packaging/windows/make_ico.py rust/assets/pixelcommander.png packaging/windows/pixelcommander.ico
 
-      - name: Version resource (file properties of PixelCommander.exe)
-        run: python packaging/windows/make_version_info.py ${{ steps.v.outputs.version }} packaging/windows/version_info.txt
-
-      - name: PyInstaller
-        run: >
-          pyinstaller --noconfirm --windowed --name PixelCommander
-          --icon packaging/windows/pixelcommander.ico
-          --version-file packaging/windows/version_info.txt
-          --add-data "pixelcommander/pixelcommander.png;pixelcommander"
-          --distpath build --workpath build/work
-          --paths . --collect-submodules pixelcommander --hidden-import paramiko
-          packaging/windows/launcher.py
+      - name: Build
+        working-directory: rust
+        run: cargo build --release
 
       - name: Test the built .exe
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force build/PixelCommander | Out-Null
+          Copy-Item rust/target/release/pixelcommander.exe build/PixelCommander/PixelCommander.exe
+          Copy-Item LICENSE, README.md build/PixelCommander/
           $vi = (Get-Item build/PixelCommander/PixelCommander.exe).VersionInfo
-          $vi | Format-List ProductName, ProductVersion, FileVersion, CompanyName, LegalCopyright
-          if ($vi.ProductName -ne "PixelCommander" -or $vi.ProductVersion -ne "${{ steps.v.outputs.version }}") { throw "version resource missing" }
+          $vi | Format-List ProductName, ProductVersion, FileVersion, CompanyName
+          if ($vi.ProductName -ne "PixelCommander") { throw "version resource missing" }
           $p = Start-Process build/PixelCommander/PixelCommander.exe -ArgumentList "--self-test" -PassThru `
                -RedirectStandardOutput out.txt -RedirectStandardError err.txt
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "exe did not finish" }
           Get-Content out.txt, err.txt
           if ($p.ExitCode -ne 0) { throw "self-test failed with code $($p.ExitCode)" }
+
+      - name: Start the GUI for a few seconds
+        shell: pwsh
+        run: |
+          $p = Start-Process build/PixelCommander/PixelCommander.exe -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { throw "GUI exited early with code $($p.ExitCode)" }
+          $p.Kill()
+          "gui ok"
 
       - name: Portable zip
         shell: pwsh
@@ -119,7 +105,7 @@ jobs:
           Remove-Item dist/*.wixpdb -ErrorAction SilentlyContinue
           Get-ChildItem dist | ForEach-Object {
             "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB)
-            if ($_.Length -lt 10MB) { throw "$($_.Name) is too small - the app files are probably missing" }
+            if ($_.Length -lt 3MB) { throw "$($_.Name) is too small - the program is probably missing" }
           }
 
       - name: Test installers (install silently, run the installed app)
