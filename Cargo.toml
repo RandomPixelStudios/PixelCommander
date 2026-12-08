@@ -38,6 +38,14 @@ dirs = "5"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[features]
+# build OpenSSL from source and link it statically (portable Linux packages)
+vendored-openssl = ["dep:openssl-sys", "openssl-sys/vendored"]
+
+[target.'cfg(unix)'.dependencies.openssl-sys]
+version = "0.9"
+optional = true
+
 [target.'cfg(windows)'.dependencies]
 # build OpenSSL from source on Windows (used by SFTP via libssh2)
 openssl-sys = { version = "0.9", features = ["vendored"] }
