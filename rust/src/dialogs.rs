@@ -1,0 +1,732 @@
+//! Dialogs as state on a stack; the top one is drawn modally each frame.
+use crate::{app::PixelApp, archive, config, fileops::{Answer, Ask}, i18n::tr, remote, trf, util, vfs::Entry};
+use pixelui::*;
+use std::io::{Read, Write};
+
+pub type Cb = Box<dyn FnOnce(&mut PixelApp, &mut Ui)>;
+pub type CbS = Box<dyn FnOnce(&mut PixelApp, &mut Ui, String)>;
+
+pub struct Dialog { pub id: Id, pub title: String, pub w: f32, pub h: f32, pub kind: Kind }
+
+pub enum Kind {
+    Message { text: String },
+    Confirm { text: String, warn: bool, cb: Option<Cb> },
+    RunNow(Option<Cb>),
+    Input { label: String, text: String, hist: String, cb: Option<CbS>, first: bool },
+    Copy { mv: bool, what: String, target: String, mask: String, entries: Vec<Entry>, first: bool },
+    Drop { paths: Vec<String>, dest: String },
+    Link { src: String, dst: String, symlink: bool },
+    Attributes { entries: Vec<Entry>, bits: [bool; 12], recursive: bool, date: String },
+    Properties { entries: Vec<Entry>, local: bool, size: Option<(u64, usize, usize)>, rx: Option<std::sync::mpsc::Receiver<(u64, usize, usize)>> },
+    OpenWith { paths: Vec<String>, apps: Vec<(String, String)>, st: TableState, custom: String },
+    Pack { sources: Vec<String>, base: String, archive: String, fmt: usize, mv: bool, each: bool, level: usize, password: String },
+    Unpack { archives: Vec<String>, dest: String, separate: bool, mask: String, inner: Option<(Vec<String>, String)> },
+    Checksum { files: Vec<String>, algo: usize, single: bool, name: String, output: String },
+    Split { path: String, dest: String, size: String, crc: bool },
+    SelectGroup { select: bool, mask: String, first: bool },
+    Hotlist { items: Vec<(String, String)>, st: TableState, name: String, path: String },
+    Network { proto: usize, host: String, port: String, user: String, password: String, path: String, st: TableState, trust: Option<String> },
+    Settings(Box<crate::settings::Settings>),
+    Wizard(Box<crate::settings::Wizard>),
+    Keyboard { st: TableState },
+    About,
+    Update { ver: String, url: String },
+    ConfirmExit,
+}
+
+impl Dialog {
+    fn new(title: &str, w: f32, h: f32, kind: Kind) -> Self {
+        thread_local! { static N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+        let n = N.with(|c| { c.set(c.get() + 1); c.get() });
+        Dialog { id: Id::new(("dlg", n)), title: title.to_string(), w, h, kind }
+    }
+    pub fn message(title: &str, text: &str) -> Self {
+        let lines = text.lines().count().max(1) as f32;
+        let w = text.lines().map(|l| text_width(FontId::Sans, 13.0, l)).fold(300.0f32, f32::max).min(720.0) + 60.0;
+        Self::new(title, w, (100.0 + lines * 20.0).min(560.0), Kind::Message { text: text.to_string() })
+    }
+    pub fn confirm(title: &str, text: &str, warn: bool, cb: impl FnOnce(&mut PixelApp, &mut Ui) + 'static) -> Self {
+        let mut d = Self::message(title, text); d.kind = Kind::Confirm { text: text.to_string(), warn, cb: Some(Box::new(cb)) }; d
+    }
+    pub fn run_now(cb: Cb) -> Self { Self::new("", 10.0, 10.0, Kind::RunNow(Some(cb))) }
+    pub fn input(title: &str, label: &str, text: &str, hist: &str, cb: impl FnOnce(&mut PixelApp, &mut Ui, String) + 'static) -> Self {
+        Self::new(title, 520.0, 150.0, Kind::Input { label: label.into(), text: text.into(), hist: hist.into(), cb: Some(Box::new(cb)), first: true })
+    }
+    pub fn copy(mv: bool, what: &str, target: &str, entries: Vec<Entry>) -> Self {
+        Self::new(&tr(if mv { "Move/rename" } else { "Copy" }), 600.0, 210.0, Kind::Copy { mv, what: what.into(), target: target.into(), mask: "*.*".into(), entries, first: true })
+    }
+    pub fn drop_choice(paths: Vec<String>, dest: String) -> Self { Self::new(&tr("Drop"), 460.0, 150.0, Kind::Drop { paths, dest }) }
+    pub fn link(src: &str, dst: &str) -> Self { Self::new(&tr("Create link"), 600.0, 200.0, Kind::Link { src: src.into(), dst: dst.into(), symlink: true }) }
+    pub fn attributes(entries: Vec<Entry>) -> Self {
+        let m = entries[0].mode.unwrap_or(0o644);
+        let mut bits = [false; 12];
+        for (i, b) in bits.iter_mut().enumerate() { *b = m & (1 << (11 - i)) != 0; }
+        let date = chrono::DateTime::from_timestamp(entries[0].mtime.unwrap_or(0), 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
+        Self::new(&tr("Change attributes"), 480.0, 380.0, Kind::Attributes { entries, bits, recursive: false, date })
+    }
+    pub fn properties(entries: Vec<Entry>, local: bool) -> Self {
+        let rx = local.then(|| {
+            let paths: Vec<(String, bool)> = entries.iter().map(|e| (e.path.clone(), e.is_dir && !e.is_link)).collect();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut size, mut files, mut dirs) = (0u64, 0usize, 0usize);
+                for (p, d) in paths {
+                    if !d { size += std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0); files += 1; continue; }
+                    dirs += 1;
+                    let mut st = vec![p];
+                    while let Some(x) = st.pop() { if let Ok(rd) = std::fs::read_dir(&x) { for e in rd.flatten() { if let Ok(m) = e.metadata() { if m.is_dir() { dirs += 1; st.push(e.path().to_string_lossy().into_owned()); } else { files += 1; size += m.len(); } } } } }
+                }
+                let _ = tx.send((size, files, dirs));
+            });
+            rx
+        });
+        Self::new(&tr("Properties"), 520.0, 400.0, Kind::Properties { entries, local, size: None, rx })
+    }
+    pub fn open_with(paths: Vec<String>) -> Self { let apps = apps_for(&paths[0]); Self::new(&tr("Open with"), 460.0, 500.0, Kind::OpenWith { paths, apps, st: TableState::default(), custom: String::new() }) }
+    pub fn pack(sources: Vec<String>, base: &str, archive_: &str) -> Self {
+        Self::new(&tr("Pack files"), 600.0, 330.0, Kind::Pack { sources, base: base.into(), archive: format!("{archive_}.zip"), fmt: 0, mv: false, each: false, level: 6, password: String::new() })
+    }
+    pub fn unpack(archives: Vec<String>, dest: &str, inner: Option<(Vec<String>, String)>) -> Self {
+        Self::new(&tr("Unpack files"), 600.0, 240.0, Kind::Unpack { archives, dest: dest.into(), separate: false, mask: "*.*".into(), inner })
+    }
+    pub fn checksum_create(files: Vec<String>) -> Self {
+        let name = util::join(&util::parent_dir(&files[0]), &util::basename(&util::parent_dir(&files[0])));
+        Self::new(&tr("Create checksums (CRC32, MD5, SHA)"), 640.0, 440.0, Kind::Checksum { files, algo: 1, single: false, name, output: String::new() })
+    }
+    pub fn split(path: &str, dest: &str) -> Self { Self::new(&tr("Split file"), 560.0, 220.0, Kind::Split { path: path.into(), dest: dest.into(), size: "100M".into(), crc: true }) }
+    pub fn select_group(select: bool) -> Self {
+        Self::new(&tr(if select { "Mark group" } else { "Unmark group" }), 440.0, 150.0, Kind::SelectGroup { select, mask: config::strings("select_history").first().cloned().unwrap_or("*.*".into()), first: true })
+    }
+    pub fn hotlist() -> Self {
+        let items = config::get("hotlist").as_array().map(|a| a.iter().filter_map(|x| { let v = x.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string())) }).collect()).unwrap_or_default();
+        Self::new(&tr("Configure hotlist"), 620.0, 440.0, Kind::Hotlist { items, st: TableState::default(), name: String::new(), path: String::new() })
+    }
+    pub fn network() -> Self {
+        Self::new(&tr("Network connection"), 560.0, 400.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None })
+    }
+    pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 760.0, 560.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
+    pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::new(crate::settings::Wizard::default()))) }
+    pub fn keyboard() -> Self { Self::new(&tr("Keyboard shortcuts"), 640.0, 560.0, Kind::Keyboard { st: TableState::default() }) }
+    pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 300.0, Kind::About) }
+    pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 460.0, 160.0, Kind::Update { ver: ver.into(), url: url.into() }) }
+    pub fn confirm_exit() -> Self { Self::new(&tr("Exit"), 360.0, 130.0, Kind::ConfirmExit) }
+    pub fn is_exit_confirm(&self) -> bool { matches!(self.kind, Kind::ConfirmExit) }
+}
+
+/// A form row: label left, widget rect right.
+pub fn row(ui: &mut Ui, label: &str, lw: f32) -> Rect {
+    let rh = ui.row_height() + 4.0;
+    let r = ui.take_top(rh);
+    ui.take_top(4.0);
+    let (l, w) = r.cut_left(lw);
+    if !label.is_empty() { ui.label(l, label); }
+    w
+}
+pub fn check(ui: &mut Ui, v: &mut bool, text: &str) -> bool { let r = ui.take_top(ui.row_height() + 2.0); ui.checkbox(r, v, text) }
+fn buttons(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
+    let r = ui.take_bottom(ui.row_height() + 10.0);
+    let l: Vec<String> = labels.iter().map(|s| tr(s)).collect();
+    let refs: Vec<&str> = l.iter().map(|s| s.as_str()).collect();
+    ui.dialog_buttons(r, &refs)
+}
+
+pub fn file_hash(path: &str, algo: &str) -> Result<String, String> {
+    use md5::Digest;
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 1 << 20];
+    macro_rules! dig { ($h:expr) => {{ let mut h = $h; loop { let n = f.read(&mut buf).map_err(|e| e.to_string())?; if n == 0 { break; } h.update(&buf[..n]); } h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() }}; }
+    Ok(match algo {
+        "crc32" => { let mut h = crc32fast::Hasher::new(); loop { let n = f.read(&mut buf).map_err(|e| e.to_string())?; if n == 0 { break; } h.update(&buf[..n]); } format!("{:08X}", h.finalize()) }
+        "md5" => dig!(md5::Md5::new()), "sha1" => dig!(sha1::Sha1::new()), "sha256" => dig!(sha2::Sha256::new()), _ => dig!(sha2::Sha512::new()),
+    })
+}
+
+pub fn verify_checksum_file(path: &str) -> String {
+    let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    let algo = match ext.as_str() { "md5" => "md5", "sha1" | "sha" => "sha1", "sha256" => "sha256", "sha512" => "sha512", "sfv" => "crc32", _ => return tr("Unknown checksum file type.") };
+    let base = util::parent_dir(path);
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let (mut ok, mut bad, mut missing) = (0, 0, 0);
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';') && !l.starts_with('#')) {
+        let (name, h) = if algo == "crc32" { let (n, h) = line.rsplit_once(' ').unwrap_or((line, "")); (n.to_string(), h.to_string()) }
+            else { let (h, n) = line.split_once(' ').unwrap_or((line, "")); (n.trim_start_matches([' ', '*']).to_string(), h.to_string()) };
+        let fp = util::join(&base, &name);
+        if !std::path::Path::new(&fp).is_file() { out.push(format!("MISSING {name}")); missing += 1; continue; }
+        match file_hash(&fp, algo) {
+            Ok(a) if a.eq_ignore_ascii_case(&h) => { out.push(format!("OK      {name}")); ok += 1; }
+            Ok(_) => { out.push(format!("WRONG   {name}")); bad += 1; }
+            Err(e) => { out.push(format!("ERROR   {name}: {e}")); bad += 1; }
+        }
+    }
+    out.push(format!("\n{ok} OK, {bad} bad, {missing} missing"));
+    out.join("\n")
+}
+
+fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim().to_uppercase().replace(' ', "");
+    let (num, mul) = match s.chars().last()? { 'K' => (&s[..s.len() - 1], 1u64 << 10), 'M' => (&s[..s.len() - 1], 1 << 20), 'G' => (&s[..s.len() - 1], 1 << 30), _ => (&s[..], 1) };
+    num.replace(',', ".").parse::<f64>().ok().map(|n| (n * mul as f64) as u64).filter(|n| *n > 0)
+}
+
+pub fn split_file(path: &str, dest: &str, part: u64, write_crc: bool) -> Result<usize, String> {
+    let total = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let n = total.div_ceil(part).max(1) as usize;
+    let base = util::join(dest, &util::basename(path));
+    let mut fi = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut crc = crc32fast::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    for i in 0..n {
+        let mut fo = std::fs::File::create(format!("{base}.{:03}", i + 1)).map_err(|e| e.to_string())?;
+        let mut rem = part;
+        while rem > 0 {
+            let k = fi.read(&mut buf[..rem.min(1 << 20) as usize]).map_err(|e| e.to_string())?;
+            if k == 0 { break; }
+            crc.update(&buf[..k]); fo.write_all(&buf[..k]).map_err(|e| e.to_string())?; rem -= k as u64;
+        }
+    }
+    if write_crc { std::fs::write(format!("{base}.crc"), format!("filename={}\nsize={total}\ncrc32={:08X}\n", util::basename(path), crc.finalize())).map_err(|e| e.to_string())?; }
+    Ok(n)
+}
+
+pub fn combine_files(first: &str, dest: &str) -> Result<String, String> {
+    let b = first.as_bytes();
+    let stem = if first.len() > 4 && b[first.len() - 4] == b'.' && first[first.len() - 3..].chars().all(|c| c.is_ascii_digit()) { first[..first.len() - 4].to_string() } else { first.to_string() };
+    let parts: Vec<String> = (1..).map(|i| format!("{stem}.{i:03}")).take_while(|p| std::path::Path::new(p).exists()).collect();
+    if parts.is_empty() { return Err(tr("No part files (*.001, *.002…) found.")); }
+    let (mut out_name, mut expected) = (util::basename(&stem), None);
+    if let Ok(t) = std::fs::read_to_string(format!("{stem}.crc")) {
+        for l in t.lines() { match l.trim().split_once('=') { Some(("filename", v)) if !v.is_empty() => out_name = v.into(), Some(("crc32", v)) => expected = Some(v.to_uppercase()), _ => {} } }
+    }
+    let target = util::join(dest, &out_name);
+    if std::path::Path::new(&target).exists() { return Err(trf!("%s exists. Overwrite?", target)); }
+    let mut fo = std::fs::File::create(&target).map_err(|e| e.to_string())?;
+    let mut crc = crc32fast::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    for p in &parts {
+        let mut fi = std::fs::File::open(p).map_err(|e| e.to_string())?;
+        loop { let k = fi.read(&mut buf).map_err(|e| e.to_string())?; if k == 0 { break; } crc.update(&buf[..k]); fo.write_all(&buf[..k]).map_err(|e| e.to_string())?; }
+    }
+    let got = format!("{:08X}", crc.finalize());
+    Ok(match expected { Some(e) if e != got => tr("CRC error! The file is corrupt."), Some(_) => format!("{}\n{target}", tr("Done – CRC correct.")), None => target })
+}
+
+/// Desktop applications: (name, Exec), the ones for the file's mime type first.
+pub fn apps_for(path: &str) -> Vec<(String, String)> {
+    if cfg!(windows) { return vec![("Notepad".into(), "notepad".into()), ("Paint".into(), "mspaint".into()), ("WordPad".into(), "write".into())]; }
+    let mime = util::mime_for(path);
+    let home = util::home_str();
+    let dirs = [format!("{home}/.local/share/applications"), "/usr/share/applications".into(), "/usr/local/share/applications".into(),
+        "/var/lib/flatpak/exports/share/applications".into(), format!("{home}/.local/share/flatpak/exports/share/applications")];
+    let lang = crate::i18n::language();
+    let (mut res, mut other) = (Vec::new(), Vec::new());
+    let mut seen = std::collections::HashSet::new();
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect(); files.sort();
+        for f in files {
+            let fname = f.file_name().unwrap().to_string_lossy().into_owned();
+            if !fname.ends_with(".desktop") || !seen.insert(fname.clone()) { continue; }
+            let Ok(text) = std::fs::read_to_string(&f) else { continue };
+            let mut info = std::collections::HashMap::new();
+            let mut sect = String::new();
+            for line in text.lines() { let l = line.trim(); if l.starts_with('[') { sect = l.into(); continue; } if sect == "[Desktop Entry]" { if let Some((k, v)) = l.split_once('=') { info.entry(k.to_string()).or_insert(v.to_string()); } } }
+            if info.get("NoDisplay").map(|s| s == "true").unwrap_or(false) || info.get("Type").map(|s| s.as_str()) != Some("Application") || !info.contains_key("Exec") { continue; }
+            let name = info.get(&format!("Name[{lang}]")).or(info.get("Name")).cloned().unwrap_or(fname);
+            let item = (name, info["Exec"].clone());
+            if info.get("MimeType").is_some_and(|m| m.split(';').any(|x| x == mime)) { res.push(item); } else { other.push(item); }
+        }
+    }
+    other.sort();
+    res.extend(other);
+    res
+}
+
+impl PixelApp {
+    pub fn draw_dialogs(&mut self, ui: &mut Ui) {
+        self.draw_hotlist_menu(ui);
+        self.draw_jobs(ui);
+        let Some(mut d) = self.dialogs.pop() else { return };
+        if let Kind::RunNow(cb) = &mut d.kind { if let Some(cb) = cb.take() { cb(self, ui); } return; }
+        let (id, title, w, h) = (d.id, d.title.clone(), d.w, d.h);
+        let mut after: Option<Cb> = None;
+        let keep = ui.modal(id, &title, w, h, |ui| self.dialog_body(ui, &mut d.kind, &mut after));
+        if keep { self.dialogs.push(d); }
+        if let Some(cb) = after { cb(self, ui); }
+    }
+
+    fn draw_hotlist_menu(&mut self, ui: &mut Ui) {
+        let items: Vec<(String, String)> = config::get("hotlist").as_array().map(|a| a.iter().filter_map(|x| { let v = x.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string())) }).collect()).unwrap_or_default();
+        let mut go = None; let mut add = false; let mut cfg = false;
+        ui.popup_menu(Id::new("hotlist-menu"), |m| {
+            for (i, (n, p)) in items.iter().enumerate() { let key = if i < 9 { format!("{}", i + 1) } else { String::new() }; if m.item(&format!("{n}"), &key) { go = Some(p.clone()); } }
+            if !items.is_empty() { m.separator(); }
+            if m.item(&tr("Add current folder"), "") { add = true; }
+            if m.item(&tr("Configure hotlist…"), "") { cfg = true; }
+        });
+        if let Some(p) = go { let a = self.active; if let Err(e) = self.set_location_checked(a, &p) { self.error(&e); } }
+        if add {
+            let loc = self.ap().location();
+            let name = util::basename(&loc);
+            let mut arr = config::get("hotlist").as_array().cloned().unwrap_or_default();
+            arr.push(serde_json::json!([if name.is_empty() { loc.clone() } else { name }, loc]));
+            config::set("hotlist", serde_json::Value::Array(arr)); config::save();
+        }
+        if cfg { self.dialogs.push(Dialog::hotlist()); }
+    }
+
+    fn draw_jobs(&mut self, ui: &mut Ui) {
+        let Some(idx) = self.jobs.len().checked_sub(1) else { return };
+        let st = self.jobs[idx].0.state();
+        let title = self.jobs[idx].0.title.clone();
+        let paused = self.jobs[idx].0.is_paused();
+        let mut answer = None; let mut cancel = false; let mut pause = false; let mut newname: Option<String> = None;
+        let id = Id::new(("job", idx));
+        let h = if matches!(st.ask, Some(Ask::Overwrite { .. })) { 330.0 } else if st.ask.is_some() { 260.0 } else { 220.0 };
+        ui.modal(id, &title, 600.0, h, |ui| {
+            match &st.ask {
+                Some(Ask::Overwrite { src, dst }) => {
+                    let info = |p: &str| std::fs::metadata(p).map(|m| format!("{} bytes, {}", util::group_thousands(m.len()), util::format_time(m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64)))).unwrap_or("?".into());
+                    let r = ui.take_top(120.0);
+                    ui.label_wrapped(r, &format!("{}: {dst}\n{}\n\n{}: {src}\n{}", tr("Overwrite"), info(dst), tr("with"), info(src)), ui.theme().window_text);
+                    let labels = [("Overwrite", Answer::Overwrite), ("Overwrite all", Answer::All), ("Skip", Answer::Skip), ("Skip all", Answer::SkipAll),
+                        ("Overwrite older", Answer::OlderAll), ("Rename…", Answer::NewName(String::new())), ("Rename automatically", Answer::RenameAll), ("Cancel", Answer::Cancel)];
+                    for pair in labels.chunks(2) {
+                        let r = ui.take_top(ui.row_height() + 6.0); ui.take_top(4.0);
+                        let c = r.split_h(&[Len::Fill(1.0), Len::Fill(1.0)], 8.0);
+                        for (i, (l, a)) in pair.iter().enumerate() {
+                            let resp = if i == 0 && *l == "Overwrite" { ui.button_default(c[i], &tr(l)) } else { ui.button(c[i], &tr(l)) };
+                            if resp.clicked { if let Answer::NewName(_) = a { newname = Some(util::basename(dst)); } else { answer = Some(a.clone()); } }
+                        }
+                    }
+                    if ui.key(Key::Enter, Mods::NONE) { answer = Some(Answer::Overwrite); }
+                    if ui.key(Key::Escape, Mods::NONE) { answer = Some(Answer::Cancel); }
+                }
+                Some(Ask::Error { text }) => {
+                    let r = ui.take_top(140.0);
+                    ui.label_wrapped(r, text, ui.theme().window_text);
+                    match buttons(ui, &["Retry", "Skip", "Skip all", "Cancel"]) { Some(0) => answer = Some(Answer::Retry), Some(1) => answer = Some(Answer::Skip), Some(2) => answer = Some(Answer::SkipAll), Some(3) => answer = Some(Answer::Cancel), _ => {} }
+                }
+                None => {
+                    let r = ui.take_top(48.0);
+                    ui.label_wrapped(r, &st.line, ui.theme().window_text);
+                    let r = ui.take_top(ui.row_height()); ui.label(r, &st.name);
+                    ui.take_top(4.0);
+                    let r = ui.take_top(20.0); ui.progress(r, st.fpct as f32 / 100.0, &format!("{}%", st.fpct));
+                    ui.take_top(6.0);
+                    let r = ui.take_top(20.0); ui.progress(r, st.tpct as f32 / 100.0, &format!("{} {}%", tr("Total"), st.tpct));
+                    match buttons(ui, &[if paused { "Continue" } else { "Pause" }, "Cancel"]) { Some(0) => pause = true, Some(1) => cancel = true, _ => {} }
+                }
+            }
+        });
+        let job = &self.jobs[idx].0;
+        if let Some(a) = answer { job.answer(a); }
+        if cancel { job.cancel(); }
+        if pause { job.toggle_pause(); }
+        if let Some(n) = newname {
+            self.dialogs.push(Dialog::input(&tr("Rename"), &tr("New name:"), &n, "", move |app, _ui, name| {
+                if let Some(j) = app.jobs.last() { j.0.answer(if name.is_empty() { Answer::Skip } else { Answer::NewName(name) }); }
+            }));
+        }
+    }
+
+    /// Returns false when the dialog closes.
+    fn dialog_body(&mut self, ui: &mut Ui, kind: &mut Kind, after: &mut Option<Cb>) -> bool {
+        let fg = ui.theme().window_text;
+        match kind {
+            Kind::RunNow(_) => false,
+            Kind::Message { text } => {
+                let r = ui.rect; let (_, body) = r.cut_bottom(ui.row_height() + 14.0);
+                ui.label_wrapped(body, text, fg);
+                if ui.key(Key::Char('c'), Mods { ctrl: true, ..Mods::NONE }) { set_clipboard(text); }
+                buttons(ui, &["OK"]).is_none()
+            }
+            Kind::Confirm { text, warn, cb } => {
+                let r = ui.rect; let (_, body) = r.cut_bottom(ui.row_height() + 14.0);
+                ui.label_wrapped(body, text, if *warn { Color::rgb(200, 40, 40).mix(fg, 0.3) } else { fg });
+                match buttons(ui, &["Yes", "No"]) { Some(0) => { *after = cb.take(); false } Some(_) => false, None => true }
+            }
+            Kind::Input { label, text, hist, cb, first } => {
+                let r = ui.take_top(ui.row_height() + 2.0); ui.label(r, label);
+                ui.take_top(4.0);
+                let r = ui.take_top(ui.row_height() + 6.0);
+                let eid = Id::new(("input", label.as_str()));
+                if *first { ui.request_focus(eid); ui.text_edit_select_all(eid, text); *first = false; }
+                let resp = if hist.is_empty() { ui.text_edit(eid, r, text) } else { let h = config::strings(hist); ui.combo_edit(eid, r, text, &h) };
+                let b = buttons(ui, &["OK", "Cancel"]);
+                if resp.submitted || b == Some(0) {
+                    if !hist.is_empty() { config::push_history(hist, text, 30); config::save(); }
+                    let (cb, t) = (cb.take(), text.clone());
+                    if let Some(cb) = cb { *after = Some(Box::new(move |app, ui| cb(app, ui, t))); }
+                    return false;
+                }
+                b.is_none()
+            }
+            Kind::Copy { mv, what, target, mask, entries, first } => {
+                let r = ui.take_top(ui.row_height()); ui.label(r, &format!("{} {} {}", tr(if *mv { "Move/rename" } else { "Copy" }), what, tr("to:")));
+                ui.take_top(4.0);
+                let r = ui.take_top(ui.row_height() + 6.0);
+                let eid = Id::new("copy-target");
+                if *first {
+                    ui.request_focus(eid);
+                    let n = target.chars().count();
+                    let base = util::basename(target);
+                    let stem = util::split_ext(&base, false).0.chars().count();
+                    if entries.len() == 1 && !entries[0].is_dir && !target.ends_with(util::sep()) { ui.text_edit_select(eid, n - base.chars().count(), n - base.chars().count() + stem); } else { ui.text_edit_select(eid, n, n); }
+                    *first = false;
+                }
+                let resp = ui.text_edit(eid, r, target);
+                ui.take_top(8.0);
+                let r = row(ui, &tr("Only files of this type:"), 200.0);
+                ui.text_edit(Id::new("copy-mask"), r, mask);
+                let b = buttons(ui, &["OK", "Cancel"]);
+                if resp.submitted || b == Some(0) {
+                    let (m, e, t, k) = (*mv, entries.clone(), target.clone(), mask.clone());
+                    *after = Some(Box::new(move |app, _| app.do_copy(m, e, t, k)));
+                    return false;
+                }
+                b.is_none()
+            }
+            Kind::Drop { paths, dest } => {
+                let r = ui.take_top(50.0);
+                ui.label_wrapped(r, &trf!("%d object(s) to\n%s", paths.len(), dest), fg);
+                match buttons(ui, &["Copy here", "Move here", "Cancel"]) {
+                    Some(i) if i < 2 => {
+                        let (p, d) = (paths.clone(), dest.clone());
+                        *after = Some(Box::new(move |app, _| app.start_job(if i == 1 { "Move" } else { "Copy" }, crate::fileops::Op::Copy { sources: p, dest: d, new_name: None, mask: None, mv: i == 1 }, |app, _, _| app.refresh_all())));
+                        false
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Link { src, dst, symlink } => {
+                let r = row(ui, &tr("Link to:"), 120.0); ui.label(r, src);
+                let r = row(ui, &tr("Link name:"), 120.0); ui.text_edit(Id::new("link-dst"), r, dst);
+                let r = ui.take_top(ui.row_height() + 2.0);
+                let c = r.split_h(&[Len::Fill(1.0), Len::Fill(1.0)], 8.0);
+                if ui.radio(c[0], *symlink, &tr("Symbolic link")) { *symlink = true; }
+                if ui.radio(c[1], !*symlink, &tr("Hard link")) { *symlink = false; }
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => {
+                        let r = if *symlink {
+                            #[cfg(unix)] { std::os::unix::fs::symlink(&*src, &*dst) }
+                            #[cfg(windows)] { if std::path::Path::new(src).is_dir() { std::os::windows::fs::symlink_dir(&*src, &*dst) } else { std::os::windows::fs::symlink_file(&*src, &*dst) } }
+                        } else { std::fs::hard_link(&*src, &*dst) };
+                        let msg = r.err().map(|e| e.to_string());
+                        *after = Some(Box::new(move |app, _| { if let Some(m) = msg { app.error(&m); } app.refresh_all(); }));
+                        false
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Attributes { entries, bits, recursive, date } => {
+                let r = ui.take_top(ui.row_height()); ui.label(r, &crate::cmds::what(entries));
+                ui.take_top(6.0);
+                if cfg!(unix) {
+                    let names = ["Set UID", "Set GID", "Sticky", "Owner read", "Owner write", "Owner execute", "Group read", "Group write", "Group execute", "Others read", "Others write", "Others execute"];
+                    for chunk in 0..4 {
+                        let r = ui.take_top(ui.row_height() + 4.0);
+                        let c = r.split_h(&[Len::Fill(1.0), Len::Fill(1.0), Len::Fill(1.0)], 6.0);
+                        for j in 0..3 { let i = chunk * 3 + j; ui.checkbox(c[j], &mut bits[i], &tr(names[i])); }
+                    }
+                    let m: u32 = bits.iter().enumerate().map(|(i, b)| if *b { 1 << (11 - i) } else { 0 }).sum();
+                    let r = ui.take_top(ui.row_height()); ui.label(r, &format!("{:04o}  {}", m, util::format_mode(Some(m | 0o100000)).get(1..).unwrap_or("")));
+                } else {
+                    let r = ui.take_top(ui.row_height() + 4.0);
+                    let mut ro = !bits[4]; if ui.checkbox(r, &mut ro, &tr("Read-only")) { bits[4] = !ro; }
+                }
+                ui.take_top(6.0);
+                let r = row(ui, &tr("Date/time:"), 120.0); ui.text_edit(Id::new("attr-date"), r, date);
+                check(ui, recursive, &tr("Also process subfolders"));
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => {
+                        let m: u32 = bits.iter().enumerate().map(|(i, b)| if *b { 1 << (11 - i) } else { 0 }).sum();
+                        let mt = chrono::NaiveDateTime::parse_from_str(date.trim(), "%Y-%m-%d %H:%M:%S").ok().and_then(|n| n.and_local_timezone(chrono::Local).single()).map(|t| t.timestamp());
+                        let mut errs = Vec::new();
+                        let mut paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+                        if *recursive { let mut more = Vec::new(); for p in &paths { if std::path::Path::new(p).is_dir() { let mut st = vec![p.clone()]; while let Some(x) = st.pop() { if let Ok(rd) = std::fs::read_dir(&x) { for e in rd.flatten() { let s = e.path().to_string_lossy().into_owned(); if e.path().is_dir() { st.push(s.clone()); } more.push(s); } } } } } paths.extend(more); }
+                        for p in &paths {
+                            #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let is_dir = std::path::Path::new(p).is_dir(); let mm = if is_dir && !*recursive || !is_dir { m } else { m | ((m & 0o444) >> 2) }; if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
+                            #[cfg(windows)] { if let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
+                            if let Some(t) = mt { if let Err(e) = filetime::set_file_mtime(p, filetime::FileTime::from_unix_time(t, 0)) { errs.push(format!("{p}: {e}")); } }
+                        }
+                        *after = Some(Box::new(move |app, _| { if !errs.is_empty() { app.error(&errs.join("\n")); } app.refresh_all(); }));
+                        false
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Properties { entries, local, size, rx } => {
+                if let Some(r) = rx { if let Ok(v) = r.try_recv() { *size = Some(v); } else { ui.repaint_after(std::time::Duration::from_millis(100)); } }
+                let e = &entries[0];
+                let mut rows: Vec<(String, String)> = Vec::new();
+                if entries.len() == 1 {
+                    rows.push((tr("Name:"), e.name.clone()));
+                    rows.push((tr("Location:"), util::parent_dir(&e.path)));
+                    rows.push((tr("Type:"), if e.is_dir { tr("Folder") } else if e.is_link { tr("Link") } else { util::mime_for(&e.path) }));
+                    if let Some(t) = &e.link_target { rows.push((tr("Link to:"), t.clone())); }
+                } else { rows.push((tr("Selection:"), crate::cmds::what(entries))); }
+                let sz = match size { Some((s, f, d)) => format!("{} ({} bytes), {} {}, {} {}", util::human_size(*s), util::group_thousands(*s), f, tr("files"), d, tr("folders")), None if *local => tr("calculating…"), None => util::format_size(e.size) };
+                rows.push((tr("Size:"), sz));
+                rows.push((tr("Modified:"), util::format_time(e.mtime)));
+                rows.push((tr("Attributes:"), format!("{} ({:o})", util::format_mode(e.mode), e.mode.unwrap_or(0) & 0o7777)));
+                #[cfg(unix)] if *local && entries.len() == 1 {
+                    use std::os::unix::fs::MetadataExt;
+                    if let Ok(m) = std::fs::symlink_metadata(&e.path) {
+                        rows.push((tr("Owner:"), format!("{} / {}", user_name(m.uid()), group_name(m.gid()))));
+                        rows.push((tr("Accessed:"), util::format_time(Some(m.atime()))));
+                        rows.push((tr("Changed:"), util::format_time(Some(m.ctime()))));
+                        rows.push((tr("Inode / links:"), format!("{} / {}", m.ino(), m.nlink())));
+                    }
+                }
+                if *local { if let Some((free, total)) = util::disk_free(&e.path) { rows.push((tr("Disk:"), crate::trf!("%s of %s free", util::human_size(free), util::human_size(total)))); } }
+                for (k, v) in rows { let r = row(ui, &k, 130.0); ui.label(r, &elide(FontId::Sans, ui.font_size(), &v, r.w)); }
+                buttons(ui, &["Close"]).is_none()
+            }
+            Kind::OpenWith { paths, apps, st, custom } => {
+                let (lr, rest) = ui.rect.cut_bottom(ui.row_height() * 2.0 + 30.0); ui.rect = rest;
+                let names: Vec<String> = apps.iter().map(|a| a.0.clone()).collect();
+                let resp = ui.list_box(Id::new("ow-list"), ui.rect, &names, st, true);
+                ui.rect = lr;
+                let r = ui.take_top(ui.row_height() + 6.0);
+                ui.text_edit_ex(Id::new("ow-cmd"), r, custom, &tr("or own command (e.g. gimp)"), false);
+                let b = buttons(ui, &["OK", "Cancel"]);
+                if b == Some(0) || resp.double_clicked.is_some() || resp.activated.is_some() {
+                    let cmd = if custom.trim().is_empty() { apps.get(st.cursor).map(|a| a.1.clone()).unwrap_or_default() } else { custom.trim().to_string() };
+                    if !cmd.is_empty() {
+                        let mut parts: Vec<String> = util::split_command(&cmd).into_iter().filter(|x| !(x.starts_with('%') && x.len() == 2)).collect();
+                        parts.extend(paths.iter().cloned());
+                        let cwd = util::parent_dir(&paths[0]);
+                        let _ = util::spawn_detached(&parts, Some(&cwd));
+                    }
+                    return false;
+                }
+                b.is_none()
+            }
+            Kind::Pack { sources, base, archive: arc, fmt, mv, each, level, password } => {
+                let r = ui.take_top(ui.row_height()); ui.label(r, &trf!("Pack %d object(s) to:", sources.len()));
+                let r = ui.take_top(ui.row_height() + 6.0); ui.text_edit(Id::new("pack-target"), r, arc);
+                ui.take_top(6.0);
+                let fmts: Vec<String> = archive::PACK_FORMATS.iter().map(|s| s.to_string()).collect();
+                let r = row(ui, &tr("Format:"), 160.0);
+                let old = *fmt;
+                if ui.combo(Id::new("pack-fmt"), Rect::new(r.x, r.y, 160.0, r.h), fmt, &fmts) && old != *fmt {
+                    let stem = archive::strip_archive_ext(arc);
+                    *arc = format!("{stem}.{}", archive::PACK_FORMATS[*fmt]);
+                }
+                let levels: Vec<String> = (0..=9).map(|i| i.to_string()).collect();
+                let r = row(ui, &tr("Compression level:"), 160.0);
+                ui.combo(Id::new("pack-level"), Rect::new(r.x, r.y, 80.0, r.h), level, &levels);
+                if archive::PACK_FORMATS[*fmt] == "7z" { let r = row(ui, &tr("Password (7z):"), 160.0); ui.password_edit(Id::new("pack-pw"), r, password); }
+                check(ui, mv, &tr("Delete files after packing (move)"));
+                check(ui, each, &tr("Pack each file into its own archive"));
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => {
+                        let (s, b, a, f, m, e, l, p) = (sources.clone(), base.clone(), arc.clone(), archive::PACK_FORMATS[*fmt].to_string(), *mv, *each, *level as u32, (!password.is_empty()).then(|| password.clone()));
+                        *after = Some(Box::new(move |app, _| {
+                            if e { let dir = util::parent_dir(&a); for src in s { let t = util::join(&dir, &format!("{}.{f}", util::basename(&src))); app.do_pack(vec![src], b.clone(), t, f.clone(), m, l, p.clone()); } }
+                            else { app.do_pack(s, b, a, f, m, l, p); }
+                        }));
+                        false
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Unpack { archives, dest, separate, mask, inner } => {
+                let r = ui.take_top(ui.row_height()); ui.label(r, &trf!("Unpack %d archive(s) to:", archives.len()));
+                let r = ui.take_top(ui.row_height() + 6.0); ui.text_edit(Id::new("unpack-dest"), r, dest);
+                ui.take_top(6.0);
+                if inner.is_none() {
+                    let r = row(ui, &tr("Only files of this type:"), 200.0); ui.text_edit(Id::new("unpack-mask"), r, mask);
+                    check(ui, separate, &tr("Each archive into its own subfolder (archive name)"));
+                }
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => {
+                        let (a, d, s, m, i) = (archives.clone(), dest.clone(), *separate, (!util::Mask::new(mask).is_all()).then(|| mask.clone()), inner.clone());
+                        *after = Some(Box::new(move |app, _| app.do_unpack(a, d, s, m, i)));
+                        false
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Checksum { files, algo, single, name, output } => {
+                let algos = ["crc32", "md5", "sha1", "sha256", "sha512"];
+                let r = ui.take_top(ui.row_height()); ui.label(r, &trf!("%d file(s)", files.len()));
+                let r = ui.take_top(ui.row_height() + 4.0);
+                let c = r.split_h(&[Len::Fill(1.0); 5], 4.0);
+                for (i, a) in algos.iter().enumerate() { if ui.radio(c[i], *algo == i, &if *a == "crc32" { "CRC32 (SFV)".to_string() } else { a.to_uppercase() }) { *algo = i; } }
+                check(ui, single, &tr("One checksum file for all files"));
+                if *single { let r = row(ui, &tr("File name:"), 120.0); ui.text_edit(Id::new("ck-name"), r, name); }
+                let (b, rest) = ui.rect.cut_bottom(ui.row_height() + 14.0); ui.rect = rest;
+                ui.frame_sunken(ui.rect, false);
+                let inner = ui.rect.shrink(4.0);
+                ui.label_wrapped(inner, output, fg);
+                ui.rect = b;
+                match buttons(ui, &["Create", "Close"]) {
+                    Some(0) => {
+                        let a = algos[*algo];
+                        let ext = if a == "crc32" { "sfv" } else { a };
+                        let base = util::parent_dir(&files[0]);
+                        let mut lines = Vec::new();
+                        output.clear();
+                        for f in files.iter() {
+                            match file_hash(f, a) {
+                                Ok(h) => { let rel = std::path::Path::new(f).strip_prefix(&base).map(|r| r.to_string_lossy().into_owned()).unwrap_or(util::basename(f)); let l = if a == "crc32" { format!("{rel} {h}") } else { format!("{h} *{rel}") }; output.push_str(&l); output.push('\n'); lines.push((f.clone(), l, rel)); }
+                                Err(e) => { output.push_str(&format!("ERROR {f}: {e}\n")); }
+                            }
+                        }
+                        let res = if *single { std::fs::write(format!("{name}.{ext}"), lines.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join("\n") + "\n").map_err(|e| e.to_string()) }
+                            else { lines.iter().try_for_each(|(f, l, rel)| std::fs::write(format!("{f}.{ext}"), l.replace(rel.as_str(), &util::basename(f)) + "\n").map_err(|e| e.to_string())) };
+                        output.push_str(&match res { Ok(()) => "\nDone.".to_string(), Err(e) => format!("ERROR while writing: {e}") });
+                        *after = Some(Box::new(|app, _| app.refresh_all()));
+                        true
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Split { path, dest, size, crc } => {
+                let r = row(ui, &tr("File:"), 140.0); ui.label(r, path);
+                let r = row(ui, &tr("Target folder:"), 140.0); ui.text_edit(Id::new("split-dest"), r, dest);
+                let r = row(ui, &tr("Part size:"), 140.0);
+                let presets = ["1.44M", "10M", "100M", "650M", "700M", "1G", "4095M"].map(String::from).to_vec();
+                ui.combo_edit(Id::new("split-size"), Rect::new(r.x, r.y, 160.0, r.h), size, &presets);
+                check(ui, crc, &tr("Create CRC32 file for combining"));
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => {
+                        let Some(n) = parse_size(size) else { return true };
+                        let res = split_file(path, dest, n, *crc);
+                        *after = Some(Box::new(move |app, _| { match res { Ok(k) => app.message(&tr("Split file"), &trf!("%d part(s) created.", k)), Err(e) => app.error(&e) } app.refresh_all(); }));
+                        false
+                    }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::SelectGroup { select, mask, first } => {
+                let r = ui.take_top(ui.row_height()); ui.label(r, &tr("Mask (e.g. *.txt *.md | *.bak):"));
+                let r = ui.take_top(ui.row_height() + 6.0);
+                let eid = Id::new("sel-mask");
+                if *first { ui.request_focus(eid); ui.text_edit_select_all(eid, mask); *first = false; }
+                let h = config::strings("select_history");
+                let resp = ui.combo_edit(eid, r, mask, &h);
+                let b = buttons(ui, &["OK", "Cancel"]);
+                if resp.submitted || b == Some(0) {
+                    config::push_history("select_history", mask, 30); config::save();
+                    let (m, s) = (mask.clone(), *select);
+                    *after = Some(Box::new(move |app, _| { let d = config::b("select_group_dirs"); app.ap_mut().mark_mask(&m, s, d); }));
+                    return false;
+                }
+                b.is_none()
+            }
+            Kind::Hotlist { items, st, name, path } => {
+                let (bot, rest) = ui.rect.cut_bottom(ui.row_height() * 3.0 + 40.0); ui.rect = rest;
+                let (side, list) = ui.rect.cut_right(120.0);
+                let labels: Vec<String> = items.iter().map(|(n, p)| format!("{n}  —  {p}")).collect();
+                let resp = ui.list_box(Id::new("hot-list"), list, &labels, st, true);
+                if resp.cursor_moved || resp.clicked.is_some() { if let Some((n, p)) = items.get(st.cursor) { *name = n.clone(); *path = p.clone(); } }
+                let mut sr = side.shrink2(6.0, 0.0);
+                let mut sb = |ui: &mut Ui, t: &str| { let (b, r) = sr.cut_top(ui.row_height() + 6.0); sr = r.cut_top(4.0).1; ui.button(b, &tr(t)).clicked };
+                if sb(ui, "Add") { items.push((name.clone(), path.clone())); st.cursor = items.len() - 1; }
+                if sb(ui, "Remove") && st.cursor < items.len() { items.remove(st.cursor); }
+                if sb(ui, "Up") && st.cursor > 0 && st.cursor < items.len() { items.swap(st.cursor, st.cursor - 1); st.cursor -= 1; }
+                if sb(ui, "Down") && st.cursor + 1 < items.len() { items.swap(st.cursor, st.cursor + 1); st.cursor += 1; }
+                if sb(ui, "Change") && st.cursor < items.len() { items[st.cursor] = (name.clone(), path.clone()); }
+                ui.rect = bot;
+                ui.take_top(6.0);
+                let r = row(ui, &tr("Name:"), 80.0); ui.text_edit(Id::new("hot-name"), r, name);
+                let r = row(ui, &tr("Folder:"), 80.0); ui.text_edit(Id::new("hot-path"), r, path);
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => { config::set("hotlist", serde_json::Value::Array(items.iter().map(|(n, p)| serde_json::json!([n, p])).collect())); config::save(); false }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Network { proto, host, port, user, password, path, st, trust } => {
+                if let Some(fp) = trust.clone() {
+                    let r = ui.take_top(120.0);
+                    ui.label_wrapped(r, &format!("{}\n\nSHA256: {fp}\n\n{}", tr("The server is unknown (not in ~/.ssh/known_hosts)."), tr("Trust this server and save its key?")), fg);
+                    return match buttons(ui, &["Yes", "No"]) {
+                        Some(0) => {
+                            let spec = remote::RemoteSpec { kind: remote::Kind::Sftp, host: host.clone(), port: port.parse().unwrap_or(22), user: user.clone(), password: password.clone() };
+                            if let Err(e) = spec.trust_host_key() { let m = e; *after = Some(Box::new(move |app, _| app.error(&m))); return false; }
+                            *trust = None; true
+                        }
+                        Some(_) => { *trust = None; true }
+                        None => true,
+                    };
+                }
+                let protos = ["SFTP (SSH)", "FTP", "FTPS (TLS)"].map(String::from).to_vec();
+                let hist = config::strings("net_history");
+                let (hist_r, rest) = ui.rect.cut_bottom(130.0 + ui.row_height() + 14.0); ui.rect = rest;
+                let r = row(ui, &tr("Protocol:"), 120.0); ui.combo(Id::new("net-proto"), Rect::new(r.x, r.y, 180.0, r.h), proto, &protos);
+                let r = row(ui, &tr("Server:"), 120.0); ui.text_edit_ex(Id::new("net-host"), r, host, "example.com", false);
+                let r = row(ui, &tr("Port:"), 120.0); ui.text_edit_ex(Id::new("net-port"), Rect::new(r.x, r.y, 90.0, r.h), port, if *proto == 0 { "22" } else { "21" }, false);
+                let r = row(ui, &tr("User:"), 120.0); ui.text_edit_ex(Id::new("net-user"), r, user, if *proto == 0 { "" } else { "anonymous" }, false);
+                let r = row(ui, &tr("Password:"), 120.0); let pw = ui.password_edit(Id::new("net-pw"), r, password);
+                let r = row(ui, &tr("Folder:"), 120.0); ui.text_edit(Id::new("net-path"), r, path);
+                ui.rect = hist_r;
+                let r = ui.take_top(ui.row_height()); ui.label(r, &tr("Recent connections:"));
+                let (lb, rest) = ui.rect.cut_top(120.0); ui.rect = rest;
+                let lresp = ui.list_box(Id::new("net-hist"), lb, &hist, st, false);
+                if lresp.clicked.is_some() || lresp.double_clicked.is_some() {
+                    if let Some(u) = hist.get(st.cursor) { if let Ok((s, inner)) = remote::parse_url(u) { *proto = match s.kind { remote::Kind::Sftp => 0, remote::Kind::Ftp => 1, remote::Kind::Ftps => 2 }; *host = s.host; *port = s.port.to_string(); *user = s.user; *path = inner; } }
+                }
+                let b = buttons(ui, &["Connect", "Cancel"]);
+                if b == Some(0) || pw.submitted || lresp.double_clicked.is_some() {
+                    if host.trim().is_empty() { return true; }
+                    let scheme = ["sftp", "ftp", "ftps"][*proto];
+                    let u = if user.is_empty() { String::new() } else { format!("{}{}@", remote::percent_encode(user, false), if password.is_empty() { String::new() } else { format!(":{}", remote::percent_encode(password, false)) }) };
+                    let p = if port.trim().is_empty() { String::new() } else { format!(":{}", port.trim()) };
+                    let pth = if path.starts_with('/') { path.clone() } else { format!("/{path}") };
+                    let url = format!("{scheme}://{u}{}{p}{}", host.trim(), remote::percent_encode(&pth, true));
+                    let shown = format!("{scheme}://{}{}{p}{}", if user.is_empty() { String::new() } else { format!("{}@", remote::percent_encode(user, false)) }, host.trim(), pth);
+                    let a = self.active;
+                    match self.set_location_checked(a, &url) {
+                        Ok(()) => { config::push_history("net_history", &shown, 20); config::save(); return false; }
+                        Err(e) if e.starts_with(remote::UNKNOWN_HOST) => { *trust = Some(e[remote::UNKNOWN_HOST.len()..].to_string()); return true; }
+                        Err(e) => { self.dialogs.push(Dialog::message(&tr("Connection failed"), &e)); return true; }
+                    }
+                }
+                b.is_none()
+            }
+            Kind::Settings(s) => {
+                let r = s.draw(ui);
+                if r == Some(true) { self.theme_applied.clear(); crate::i18n::set_language(&config::s("language")); for side in 0..2 { for p in self.sides[side].tabs.iter_mut() { p.apply(); } } self.refresh_all(); }
+                r.is_none()
+            }
+            Kind::Wizard(w) => { let r = w.draw(ui); if r.is_some() { self.theme_applied.clear(); } r.is_none() }
+            Kind::Keyboard { st } => {
+                let (b, rest) = ui.rect.cut_bottom(ui.row_height() + 14.0); ui.rect = rest;
+                let rows: Vec<(String, String)> = crate::commands::COMMANDS.iter().map(|c| (crate::commands::shortcut(c.0), tr(c.1))).filter(|x| !x.0.is_empty()).collect();
+                let mut cols = [Column::new(tr("Key"), 170.0), Column::new(tr("Command"), 400.0)];
+                let opts = TableOpts { header: true, row_height: ui.row_height(), focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
+                let rr = &rows;
+                ui.table(Id::new("kbd"), ui.rect, &mut cols, rows.len(), st, &opts, &mut |ui, r, c, cr, sel| {
+                    let t = ui.theme().clone(); let fs = ui.font_size();
+                    ui.text_in(cr.shrink2(4.0, 0.0), if c == 0 { &rr[r].0 } else { &rr[r].1 }, if c == 0 { FontId::Bold } else { FontId::Sans }, fs, if sel { t.highlighted_text } else { t.text }, 0.0);
+                });
+                ui.rect = b;
+                buttons(ui, &["Close"]).is_none()
+            }
+            Kind::About => {
+                if let Some((w, h, rgba)) = crate::icons::app_icon() { if let Some(img) = Image::from_rgba(w, h, &rgba) { let r = ui.take_top(72.0); ui.image(r.centered(64.0, 64.0), &img); } }
+                let r = ui.take_top(28.0); ui.text_in(r, &format!("PixelCommander {}", env!("CARGO_PKG_VERSION")), FontId::Bold, ui.font_size() + 5.0, fg, 0.5);
+                let r = ui.take_top(60.0); ui.text_in(r, &tr("Two-panel file manager in the style of Total Commander.\nWritten in Rust with pixelui."), FontId::Sans, ui.font_size(), fg, 0.5);
+                let r = ui.take_top(24.0); if ui.link(r.centered(ui.text_width(crate::updater::GITHUB_URL) + 4.0, 22.0), crate::updater::GITHUB_URL) { util::open_default(crate::updater::GITHUB_URL); }
+                buttons(ui, &["OK"]).is_none()
+            }
+            Kind::Update { ver, url } => {
+                let r = ui.take_top(60.0);
+                ui.label_wrapped(r, &trf!("PixelCommander %s is available (installed: %s).", ver, env!("CARGO_PKG_VERSION")), fg);
+                match buttons(ui, &["Download", "Later"]) { Some(0) => { util::open_default(url); false } Some(_) => false, None => true }
+            }
+            Kind::ConfirmExit => {
+                let r = ui.take_top(40.0); ui.label(r, &tr("Exit PixelCommander?"));
+                match buttons(ui, &["Yes", "No"]) { Some(0) => { config::set("confirm_exit", config::b("confirm_exit")); self.save_state(); ui.quit(); false } Some(_) => false, None => true }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn user_name(uid: u32) -> String { std::fs::read_to_string("/etc/passwd").ok().and_then(|t| t.lines().find_map(|l| { let p: Vec<&str> = l.split(':').collect(); (p.len() > 2 && p[2] == uid.to_string()).then(|| p[0].to_string()) })).unwrap_or_else(|| uid.to_string()) }
+#[cfg(unix)]
+fn group_name(gid: u32) -> String { std::fs::read_to_string("/etc/group").ok().and_then(|t| t.lines().find_map(|l| { let p: Vec<&str> = l.split(':').collect(); (p.len() > 2 && p[2] == gid.to_string()).then(|| p[0].to_string()) })).unwrap_or_else(|| gid.to_string()) }

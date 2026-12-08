@@ -87,6 +87,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
 }
 
 impl Config {
+    pub fn reload() -> Self { Self::load() }
     fn load() -> Self {
         let mut data = defaults();
         if let Ok(s) = std::fs::read_to_string(config_file()) {

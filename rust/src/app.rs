@@ -1,0 +1,597 @@
+//! Main window: menu, button bar, drive bars, two tabbed panels, command line, F-key bar.
+use crate::{commands::{self, COMMANDS, FKEYS, MENUS, SEPARATORS_AFTER}, config, dialogs::Dialog, fileops::Job, i18n::tr, icons,
+    panel::{Mode, Panel, PanelEvent}, util, vfs::{Entry, Fs}, windows::Windows};
+use pixelui::*;
+use std::time::Duration;
+
+pub struct Side { pub tabs: Vec<Panel>, pub active: usize, pub key: &'static str }
+
+impl Side {
+    pub fn cur(&self) -> &Panel { &self.tabs[self.active] }
+    pub fn cur_mut(&mut self) -> &mut Panel { &mut self.tabs[self.active] }
+}
+
+pub struct PixelApp {
+    pub waker: Waker,
+    pub sides: [Side; 2],
+    pub active: usize,
+    pub cmdline: String,
+    pub cmd_focus: bool,
+    pub dialogs: Vec<Dialog>,
+    pub jobs: Vec<(Job, Box<dyn FnMut(&mut PixelApp, bool, &str)>)>,
+    pub quick_view: bool,
+    pub splitter: f32,
+    pub win: Windows,
+    pub clipboard_cut: Option<Vec<String>>,
+    pub drag: Option<(usize, Vec<Entry>)>,
+    pub next_tab_id: u64,
+    pub drives: Vec<util::Drive>,
+    pub drives_at: std::time::Instant,
+    pub update_check: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
+    pub update_manual: bool,
+    pub theme_applied: String,
+}
+
+pub const LIST_ID: Id = Id(0x5ce1_1157);
+pub const CMD_ID: Id = Id(0xc0ff_ee11);
+
+impl PixelApp {
+    pub fn new(waker: Waker, args: &[String]) -> Self {
+        let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
+            cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
+            clipboard_cut: None, drag: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
+            update_manual: false, theme_applied: String::new() };
+        if let Some(s) = config::get("splitter").as_f64() { if s > 0.05 && s < 0.95 { app.splitter = s as f32; } }
+        for s in 0..2 {
+            let key = app.sides[s].key;
+            let st = config::get(key);
+            let mut tabs: Vec<serde_json::Value> = st.get("tabs").and_then(|t| t.as_array()).cloned().unwrap_or_default();
+            let start = config::s(if s == 0 { "start_left" } else { "start_right" });
+            if !start.is_empty() { tabs = vec![serde_json::json!({"location": start})]; }
+            if let Some(a) = args.get(s) { tabs = vec![serde_json::json!({"location": a})]; }
+            for t in &tabs {
+                let loc = t.get("location").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let mut p = app.new_panel();
+                if p.set_location(&loc, None, true, false).is_err() { continue; }
+                if let Some(m) = t.get("mode").and_then(|v| v.as_str()) { p.mode = Mode::from_name(m); }
+                p.locked = t.get("locked").and_then(|v| v.as_bool()).unwrap_or(false);
+                p.lock_nav = t.get("lock_nav").and_then(|v| v.as_bool()).unwrap_or(false);
+                if let Some(c) = t.get("sort").and_then(|v| v.as_array()) {
+                    p.sort_col = c.first().and_then(|x| x.as_u64()).unwrap_or(0) as usize; p.sort_desc = c.get(1).and_then(|x| x.as_bool()).unwrap_or(false); p.apply();
+                }
+                app.sides[s].tabs.push(p);
+            }
+            if app.sides[s].tabs.is_empty() {
+                let mut p = app.new_panel();
+                let _ = p.set_location(&util::home_str(), None, true, false);
+                app.sides[s].tabs.push(p);
+            }
+            let a = st.get("active").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            app.sides[s].active = a.min(app.sides[s].tabs.len() - 1);
+        }
+        app.active = if config::s("active_panel") == "right" { 1 } else { 0 };
+        if config::b("check_updates_on_start") { app.start_update_check(false); }
+        app
+    }
+
+    pub fn new_panel(&mut self) -> Panel { self.next_tab_id += 1; Panel::new(self.next_tab_id) }
+    pub fn ap(&self) -> &Panel { self.sides[self.active].cur() }
+    pub fn ap_mut(&mut self) -> &mut Panel { self.sides[self.active].cur_mut() }
+    pub fn op(&self) -> &Panel { self.sides[1 - self.active].cur() }
+    pub fn op_mut(&mut self) -> &mut Panel { self.sides[1 - self.active].cur_mut() }
+
+    pub fn save_state(&self) {
+        config::with_mut(|c| {
+            for s in &self.sides {
+                let tabs: Vec<serde_json::Value> = s.tabs.iter().filter(|p| !matches!(p.fs, Fs::Results(_))).map(|p| serde_json::json!({
+                    "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "sort": [p.sort_col, p.sort_desc] })).collect();
+                c.set(s.key, serde_json::json!({"tabs": tabs, "active": s.active}));
+            }
+            c.set("active_panel", if self.active == 0 { "left" } else { "right" });
+            c.set("splitter", self.splitter as f64);
+            let p = self.ap();
+            c.set("columns", serde_json::Value::Array(p.columns.iter().map(|x| serde_json::json!(x.width)).collect()));
+            c.save();
+        });
+    }
+
+    pub fn message(&mut self, title: &str, text: &str) { self.dialogs.push(Dialog::message(title, text)); }
+    pub fn error(&mut self, text: &str) { self.message(&tr("Error"), text); }
+
+    pub fn refresh_all(&mut self) {
+        for s in 0..2 { let a = self.sides[s].active; self.sides[s].tabs[a].refresh(); }
+    }
+
+    pub fn focus_list(&mut self, ui: &mut Ui) { ui.request_focus(LIST_ID); self.cmd_focus = false; }
+
+    fn apply_theme(&mut self, ui: &mut Ui) {
+        let key = format!("{}|{}|{}", config::s("theme"), config::i("font_size"), config::s("font_family"));
+        if key == self.theme_applied { return; }
+        self.theme_applied = key;
+        let mut t = match config::s("theme").as_str() { "dark" => Theme::dark(), "light" => Theme::light(), _ => Theme::system() };
+        let fs = config::i("font_size");
+        if fs > 0 { t.font_size = fs as f32 + 3.0; t.row_height = (t.font_size * 1.6).round(); }
+        ui.set_theme(t);
+    }
+
+    // ------------------------------------------------------------ frame
+    pub fn frame(&mut self, ui: &mut Ui) {
+        if std::env::var_os("PC_DEBUG").is_some() { eprintln!("{:?} frame keys={} dialogs={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100000, ui.input().keys.len(), self.dialogs.len()); }
+        self.apply_theme(ui);
+        self.poll_jobs(ui);
+        self.poll_update(ui);
+        for s in 0..2 { if self.sides[s].cur_mut().poll() { ui.repaint(); } }
+        if self.drives_at.elapsed() > Duration::from_secs(5) { self.drives_at = std::time::Instant::now(); let d = util::drive_letters(); if d != self.drives { self.drives = d; } }
+        ui.repaint_after(Duration::from_millis(1000));
+
+        let t = ui.theme().clone();
+        ui.fill(ui.rect, t.window);
+        let rh = ui.row_height();
+        let menu_r = ui.take_top(rh + 2.0);
+        self.draw_menu(ui, menu_r);
+        if config::b("show_buttonbar") { let r = ui.take_top(34.0); self.draw_buttonbar(ui, r); }
+        if config::b("show_fkeys") { let r = ui.take_bottom(rh + 6.0); self.draw_fkeys(ui, r); }
+        if config::b("show_cmdline") { let r = ui.take_bottom(rh + 8.0); self.draw_cmdline(ui, r); }
+        let body = ui.rect.shrink2(2.0, 2.0);
+        let mut ratio = self.splitter;
+        let (l, r) = ui.splitter(Id::new("main-split"), body, &mut ratio, true, 5.0);
+        if (ratio - self.splitter).abs() > 1e-4 { self.splitter = ratio; }
+        self.draw_side(ui, 0, l);
+        self.draw_side(ui, 1, r);
+
+        let dialog_open = !self.dialogs.is_empty() || !self.jobs.is_empty();
+        self.draw_dialogs(ui);
+        // a dialog or progress window just closed: give the file list its focus back
+        if dialog_open && self.dialogs.is_empty() && self.jobs.is_empty() && !self.cmd_focus { self.focus_list(ui); }
+        self.draw_windows(ui);
+        if !dialog_open { self.handle_keys(ui); }
+        if ui.close_requested() { self.save_state(); }
+    }
+
+    // ------------------------------------------------------------ menu
+    fn draw_menu(&mut self, ui: &mut Ui, r: Rect) {
+        let mut chosen: Option<String> = None;
+        let show_hidden = config::b("show_hidden");
+        let ap_mode = self.ap().mode; let qv = self.quick_view;
+        let (sort_col, sort_desc) = (self.ap().sort_col, self.ap().sort_desc);
+        ui.menu_bar(Id::new("menubar"), r, |bar| {
+            for (key, title) in MENUS {
+                bar.menu(&commands::menu_title(&tr(title)), |m| {
+                    for (cmd, label, _sc, menu) in COMMANDS {
+                        if menu != key { continue; }
+                        let checked = match *cmd {
+                            "cm_ConfigShowHidden" => Some(show_hidden), "cm_QuickView" => Some(qv),
+                            "cm_BriefView" => Some(ap_mode == Mode::Brief), "cm_FullView" => Some(ap_mode == Mode::Full),
+                            "cm_ThumbnailsView" => Some(ap_mode == Mode::Thumbs), "cm_TreeView" => Some(ap_mode == Mode::Tree),
+                            "cm_SortByName" => Some(sort_col == 0), "cm_SortByExt" => Some(sort_col == 1), "cm_SortBySize" => Some(sort_col == 2),
+                            "cm_SortByDate" => Some(sort_col == 3), "cm_SortByAttr" => Some(sort_col == 4), "cm_ReverseOrder" => Some(sort_desc),
+                            _ => None,
+                        };
+                        if m.item_ex(&tr(label), &commands::shortcut(cmd), true, checked) { chosen = Some(cmd.to_string()); }
+                        if SEPARATORS_AFTER.contains(cmd) { m.separator(); }
+                        if *cmd == "cm_DisconnectNetwork" { m.separator(); }
+                    }
+                    if *key == "config" {
+                        m.separator();
+                        if m.item(&tr("Run setup wizard…"), "") { chosen = Some("pc_SetupWizard".into()); }
+                    }
+                });
+            }
+        });
+        if let Some(c) = chosen { self.run_cmd(ui, &c); }
+    }
+
+    // ------------------------------------------------------------ button bar
+    fn draw_buttonbar(&mut self, ui: &mut Ui, r: Rect) {
+        let t = ui.theme().clone();
+        ui.fill(r, t.window);
+        ui.hline(r.x, r.right(), r.bottom() - 1.0, t.mid);
+        let buttons = config::get("buttons").as_array().cloned().unwrap_or_default();
+        let mut x = r.x + 4.0;
+        let mut chosen = None;
+        let ap_mode = self.ap().mode;
+        for (i, b) in buttons.iter().enumerate() {
+            let a = b.as_array().cloned().unwrap_or_default();
+            let cmd = a.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if cmd == "-" || cmd.is_empty() { ui.vline(x + 3.0, r.y + 6.0, r.bottom() - 6.0, t.mid); x += 8.0; continue; }
+            let icon_path = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
+            let tip = a.get(2).and_then(|v| v.as_str()).map(tr).filter(|s| !s.is_empty()).or_else(|| commands::label(&cmd).map(tr)).unwrap_or(cmd.clone());
+            let img = if !icon_path.is_empty() && std::path::Path::new(icon_path).is_file() { crate::icons::load_image(icon_path, Some(22)).ok() } else { icons::tool(&cmd, 22) };
+            let abbr = commands::BUTTON_ABBR.iter().find(|x| x.0 == cmd).map(|x| x.1).unwrap_or("?");
+            let w = 30.0;
+            if x + w > r.right() { break; }
+            let checked = match cmd.as_str() { "cm_BriefView" => ap_mode == Mode::Brief, "cm_FullView" => ap_mode == Mode::Full, "cm_ThumbnailsView" => ap_mode == Mode::Thumbs,
+                "cm_TreeView" => ap_mode == Mode::Tree, "cm_QuickView" => self.quick_view, "cm_ConfigShowHidden" => config::b("show_hidden"), _ => false };
+            let br = Rect::new(x, r.y + 2.0, w, r.h - 5.0);
+            let resp = ui.tool_button(br, img.as_ref(), if img.is_some() { "" } else { abbr }, checked, "");
+            ui.tooltip(&resp, Id::new(("btn-tip", i)), &tip);
+            if resp.clicked { chosen = Some(cmd.clone()); }
+            if resp.right_clicked { ui.open_popup_at_mouse(Id::new("btn-menu")); }
+            x += w + 2.0;
+        }
+        let mut edit = false;
+        ui.popup_menu(Id::new("btn-menu"), |m| { if m.item(&tr("Change button bar…"), "") { edit = true; } });
+        if edit { self.dialogs.push(Dialog::settings(5)); }
+        if let Some(c) = chosen { self.run_cmd(ui, &c); }
+    }
+
+    // ------------------------------------------------------------ panels
+    fn draw_side(&mut self, ui: &mut Ui, s: usize, r: Rect) {
+        let rh = ui.row_height();
+        let t = ui.theme().clone();
+        let mut r = r;
+        // drive bar: [drive ▾] [free space]  + drive buttons
+        if config::b("show_drivebuttons") {
+            let (br, rest) = r.cut_top(26.0); r = rest;
+            let mut x = br.x;
+            let cur = self.sides[s].cur().inner.clone();
+            let drives = self.drives.clone();
+            let best = drives.iter().filter(|d| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()))).max_by_key(|d| d.path.len()).map(|d| d.path.clone());
+            for (i, d) in drives.iter().enumerate() {
+                let label = if d.letter.is_empty() { d.label.clone() } else { d.letter.clone() };
+                let w = ui.text_width(&label) + 30.0;
+                if x + w > br.right() { break; }
+                let img = icons::drive(d.icon, 16);
+                let w = w + 6.0;
+                let resp = ui.tool_button(Rect::new(x, br.y + 1.0, w, br.h - 2.0), img.as_ref(), &label, best.as_deref() == Some(&d.path), "");
+                ui.tooltip(&resp, Id::new(("drv", s, i)), &format!("{}  ({})", d.label, d.path));
+                if resp.clicked { self.active = s; self.go_drive(ui, s, &d.path); }
+                x += w + 2.0;
+            }
+        }
+        if config::b("show_drivebar") {
+            let (dr, rest) = r.cut_top(rh + 4.0); r = rest;
+            let cur = self.sides[s].cur().inner.clone();
+            let d = self.drives.iter().filter(|d| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()))).max_by_key(|d| d.path.len()).cloned();
+            let label = d.as_ref().map(|d| if d.letter.is_empty() { d.label.clone() } else { format!("[-{}-]", d.letter) }).unwrap_or_else(|| "[--]".into());
+            let (b, rest2) = dr.shrink2(1.0, 2.0).cut_left(90.0);
+            if ui.button(b, &format!("{label} ▾")).clicked { self.active = s; let id = Id::new(("drive-menu", s)); ui.open_popup(id, b.x, b.bottom()); }
+            let info = if matches!(self.sides[s].cur().fs, Fs::Local) {
+                util::disk_free(&cur).map(|(free, total)| crate::trf!("%s of %s free", util::human_size(free), util::human_size(total))).unwrap_or_default()
+            } else { String::new() };
+            let lbl = format!("{}   {}", d.as_ref().map(|d| d.label.clone()).unwrap_or_default(), info);
+            ui.label(rest2.shrink2(8.0, 0.0), &lbl);
+            self.drive_menu(ui, s);
+        }
+        // tabs
+        let tabs_needed = self.sides[s].tabs.len() > 1 || config::b("show_tabs_always");
+        if tabs_needed {
+            let (tr_, rest) = r.cut_top(rh + 6.0); r = rest;
+            let labels: Vec<String> = self.sides[s].tabs.iter().map(|p| p.tab_title()).collect();
+            let resp = ui.tab_bar(Id::new(("tabs", s)), tr_, &labels, self.sides[s].active, true);
+            if let Some(i) = resp.clicked { self.sides[s].active = i; self.active = s; }
+            if let Some(i) = resp.double_clicked.or(resp.middle_clicked).or(resp.close_clicked) { self.close_tab(s, i, false); }
+            if resp.empty_double_clicked { self.active = s; self.run_cmd(ui, "cm_OpenNewTab"); }
+            if let Some(i) = resp.right_clicked { self.sides[s].active = i; self.active = s; ui.open_popup_at_mouse(Id::new(("tab-menu", s))); }
+            self.tab_menu(ui, s);
+        }
+        let active = self.active == s;
+        let list_focus = ui.focused_id() == Some(LIST_ID) || ui.focused_id().is_none();
+        if active && ui.focused_id().is_none() { ui.request_focus(LIST_ID); }
+        let qv = self.quick_view && !active;
+        let evs = if qv {
+            let e = self.ap().current().cloned();
+            let fsr = self.ap().fs.clone();
+            let mut draw = |ui: &mut Ui, r: Rect| crate::windows::quick_view(ui, r, e.as_ref(), &fsr);
+            self.sides[s].cur_mut().draw(ui, r, active, list_focus, Some(&mut draw))
+        } else { self.sides[s].cur_mut().draw(ui, r, active, list_focus, None) };
+        if active { let _ = t; }
+        // drop target for internal drag
+        if let Some((from, _)) = &self.drag {
+            if *from != s && ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) { ui.stroke_rounded(r.shrink(1.0), ui.theme().highlight, 2.0, 3.0); }
+        }
+        for e in evs { self.panel_event(ui, s, e); }
+        // dropped files from other programs
+        if ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) {
+            let dropped = ui.take_dropped();
+            if !dropped.is_empty() { self.active = s; self.drop_files(ui, dropped.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()); }
+        }
+    }
+
+    fn drive_menu(&mut self, ui: &mut Ui, s: usize) {
+        let mut go = None;
+        let drives = self.drives.clone();
+        ui.popup_menu(Id::new(("drive-menu", s)), |m| {
+            for d in &drives {
+                let l = if d.letter.is_empty() { format!("   {}", d.label) } else { format!("[{}]  {}", d.letter, d.label) };
+                if m.item(&l, &d.path) { go = Some(d.path.clone()); }
+            }
+            let conns = crate::remote::connections();
+            if !conns.is_empty() { m.separator(); for c in conns { if m.item(&c.spec.base_url(), "") { go = Some(format!("{}/", c.spec.base_url())); } } }
+        });
+        if let Some(p) = go { self.go_drive(ui, s, &p); }
+    }
+
+    pub fn go_drive(&mut self, ui: &mut Ui, s: usize, path: &str) {
+        // TC: remember the last folder per drive and side
+        thread_local! { static LAST: std::cell::RefCell<std::collections::HashMap<(usize, String), String>> = Default::default(); }
+        let cur = self.sides[s].cur().inner.clone();
+        if let Some(d) = self.drives.iter().filter(|d| cur.starts_with(&d.path)).max_by_key(|d| d.path.len()) { LAST.with(|l| l.borrow_mut().insert((s, d.path.clone()), cur.clone())); }
+        let target = LAST.with(|l| l.borrow().get(&(s, path.to_string())).cloned()).filter(|p| std::path::Path::new(p).is_dir()).unwrap_or_else(|| path.to_string());
+        if let Err(e) = self.sides[s].cur_mut().set_location(&target, None, true, false) { self.error(&e); }
+        self.focus_list(ui);
+    }
+
+    fn tab_menu(&mut self, ui: &mut Ui, s: usize) {
+        let mut act = None;
+        let (locked, nav) = (self.sides[s].cur().locked, self.sides[s].cur().lock_nav);
+        ui.popup_menu(Id::new(("tab-menu", s)), |m| {
+            if m.item(&tr("New tab"), "Ctrl+T") { act = Some("cm_OpenNewTab"); }
+            if m.item_ex(&tr("Lock / unlock tab"), "Ctrl+Shift+L", true, Some(locked && !nav)) { act = Some("cm_LockTab"); }
+            if m.item_ex(&tr("Lock tab, folder changes allowed"), "", true, Some(locked && nav)) { act = Some("cm_LockTabNav"); }
+            m.separator();
+            if m.item(&tr("Close tab"), "Ctrl+W") { act = Some("cm_CloseCurrentTab"); }
+            if m.item(&tr("Close all other tabs"), "Ctrl+Shift+W") { act = Some("cm_CloseAllTabs"); }
+        });
+        if let Some(a) = act { self.active = s; self.run_cmd(ui, a); }
+    }
+
+    pub fn close_tab(&mut self, s: usize, i: usize, force: bool) {
+        let side = &mut self.sides[s];
+        if side.tabs.len() <= 1 { return; }
+        if side.tabs[i].locked && !force { self.message(&tr("Close tab"), &tr("This tab is locked.")); return; }
+        side.tabs.remove(i);
+        if side.active >= side.tabs.len() || side.active > i { side.active = side.active.saturating_sub(1).min(side.tabs.len() - 1); }
+    }
+
+    pub fn add_tab(&mut self, s: usize, loc: &str, activate: bool) -> Result<(), String> {
+        let mut p = self.new_panel();
+        p.mode = self.sides[s].cur().mode;
+        p.set_location(loc, None, true, false)?;
+        let side = &mut self.sides[s];
+        side.tabs.insert(side.active + 1, p);
+        if activate { side.active += 1; }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ panel events
+    fn panel_event(&mut self, ui: &mut Ui, s: usize, e: PanelEvent) {
+        match e {
+            PanelEvent::Focus => { self.active = s; self.focus_list(ui); }
+            PanelEvent::Open(row) => { self.active = s; self.sides[s].cur_mut().select_row(row); self.open_current(ui); }
+            PanelEvent::Context(row) => {
+                self.active = s;
+                if let Some(r) = row { self.sides[s].cur_mut().select_row(r); }
+                ui.open_popup_at_mouse(Id::new("ctx-menu"));
+            }
+            PanelEvent::DragStart => { let sel = self.sides[s].cur().selected(false); if !sel.is_empty() { self.drag = Some((s, sel)); } }
+            PanelEvent::PathEntered(p) => {
+                self.active = s;
+                let p = p.trim().to_string();
+                if let Err(e) = self.set_location_checked(s, &p) { self.error(&e); }
+                self.focus_list(ui);
+            }
+            PanelEvent::HistoryMenu => { self.active = s; ui.open_popup_at_mouse(Id::new(("hist-menu", s))); }
+            PanelEvent::DriveMenu => { let id = Id::new(("drive-menu", s)); ui.open_popup_at_mouse(id); }
+            PanelEvent::Rename(e, n) => self.rename_entry(ui, s, e, n),
+            PanelEvent::Error(m) => self.error(&m),
+        }
+        // history popup lives here so it can reach the side index
+        let mut jump = None;
+        let hist: Vec<String> = self.sides[s].cur().history.clone();
+        let pos = self.sides[s].cur().hist_pos;
+        ui.popup_menu(Id::new(("hist-menu", s)), |m| {
+            for (i, h) in hist.iter().enumerate().rev() { if m.item_ex(h, "", true, Some(i == pos)) { jump = Some(i); } }
+        });
+        if let Some(i) = jump { if let Err(e) = self.sides[s].cur_mut().hist_jump(i) { self.error(&e); } }
+    }
+
+    /// Locked tabs open a new tab when the folder changes (TC).
+    pub fn set_location_checked(&mut self, s: usize, loc: &str) -> Result<(), String> {
+        let p = self.sides[s].cur();
+        if p.locked && !p.lock_nav && loc != p.location() {
+            let cur = p.location();
+            self.add_tab(s, &cur, true)?;
+        }
+        self.sides[s].cur_mut().set_location(loc, None, true, false)
+    }
+
+    // ------------------------------------------------------------ command line
+    fn draw_cmdline(&mut self, ui: &mut Ui, r: Rect) {
+        let r = r.shrink2(4.0, 3.0);
+        let path = self.ap().location_text();
+        let prompt = format!("{}{}", elide(FontId::Sans, ui.font_size(), &path, r.w * 0.4), if cfg!(windows) { ">" } else { "$" });
+        let pw = ui.text_width(&prompt) + 8.0;
+        let (pr, er) = r.cut_left(pw);
+        ui.text_in(pr, &prompt, FontId::Sans, ui.font_size(), ui.theme().window_text, 1.0);
+        let hist = config::strings("cmd_history");
+        if self.cmd_focus { ui.request_focus(CMD_ID); let n = self.cmdline.chars().count(); ui.text_edit_select(CMD_ID, n, n); self.cmd_focus = false; }
+        let resp = ui.combo_edit(CMD_ID, er.shrink2(4.0, 0.0), &mut self.cmdline, &hist);
+        if resp.submitted { let shift = ui.mods().shift; self.run_cmdline(ui, shift); }
+        if ui.has_focus(CMD_ID) {
+            if ui.key(Key::Escape, Mods::NONE) { self.cmdline.clear(); self.focus_list(ui); }
+            if ui.key(Key::Tab, Mods::NONE) { self.focus_list(ui); }
+            if ui.key(Key::Up, Mods::NONE) || ui.key(Key::Down, Mods::NONE) { self.focus_list(ui); }
+        }
+    }
+
+    pub fn run_cmdline(&mut self, ui: &mut Ui, in_terminal: bool) {
+        let cmd = self.cmdline.trim().to_string();
+        if cmd.is_empty() { return; }
+        config::push_history("cmd_history", &cmd, 50);
+        config::save();
+        self.cmdline.clear();
+        self.focus_list(ui);
+        let cwd = self.ap().cwd();
+        if let Some(rest) = cmd.strip_prefix("cd ").or(if cmd == "cd" { Some("") } else { None }) {
+            let target = if rest.trim().is_empty() { util::home_str() } else { rest.trim().trim_matches('"').to_string() };
+            let a = self.active;
+            if let Err(e) = self.set_location_checked(a, &target) { self.error(&e); }
+            return;
+        }
+        if cmd.starts_with("cm_") && commands::label(&cmd).is_some() { self.run_cmd(ui, &cmd); return; }
+        if in_terminal { util::open_terminal(&cwd, Some(&cmd), true); return; }
+        // a folder name: go there
+        let p = if util::is_abs(&util::expand_user(&cmd)) { util::expand_user(&cmd) } else { util::join(&cwd, &cmd) };
+        if std::path::Path::new(&p).is_dir() { let a = self.active; if let Err(e) = self.set_location_checked(a, &p) { self.error(&e); } return; }
+        if let Err(e) = util::run_shell(&cmd, &cwd) { self.error(&e); }
+        ui.repaint_after(Duration::from_millis(400));
+    }
+
+    // ------------------------------------------------------------ F-key bar
+    fn draw_fkeys(&mut self, ui: &mut Ui, r: Rect) {
+        let cells = r.shrink2(2.0, 2.0).split_h(&vec![Len::Fill(1.0); FKEYS.len()], 2.0);
+        let mut chosen = None;
+        for (i, (k, label, cmd)) in FKEYS.iter().enumerate() {
+            if ui.button(cells[i], &format!("{k} {}", tr(label))).clicked { chosen = Some(*cmd); }
+        }
+        if let Some(c) = chosen { self.run_cmd(ui, c); }
+    }
+
+    // ------------------------------------------------------------ keyboard
+    fn handle_keys(&mut self, ui: &mut Ui) {
+        // finish internal drag & drop
+        if let Some((from, ents)) = self.drag.clone() {
+            if !ui.input().down[0] {
+                self.drag = None;
+                if let Some((mx, _)) = ui.mouse() {
+                    let w = ui.window_rect().w;
+                    let to = if mx < w * self.splitter { 0 } else { 1 };
+                    if to != from {
+                        let mv = ui.mods().shift;
+                        self.active = from;
+                        let names: std::collections::HashSet<String> = ents.iter().map(|e| e.name.clone()).collect();
+                        let p = self.sides[from].cur_mut();
+                        if p.marked.is_empty() { if let Some(r) = p.entries.iter().position(|e| names.contains(&e.name)) { p.select_row(r); } }
+                        self.run_cmd(ui, if mv { "cm_RenMov" } else { "cm_Copy" });
+                    }
+                }
+            } else { ui.set_cursor(Cursor::Move); }
+        }
+        let list_focused = ui.focused_id() == Some(LIST_ID);
+        // global shortcuts from the command table (user hotkeys override)
+        for (i, k, m) in ui.pending_keys() {
+            let mut hit = None;
+            for (cmd, _, _, _) in COMMANDS {
+                let sc = commands::shortcut(cmd);
+                if sc.is_empty() { continue; }
+                if let Some(s) = Shortcut::parse(&sc) {
+                    if s.key == k && s.mods == m {
+                        // keys that the list needs only count when the list has focus
+                        let list_only = m == Mods::NONE && matches!(k, Key::Delete | Key::F(2)) || (m.ctrl && matches!(k, Key::Left | Key::Right | Key::Up | Key::Enter | Key::Char('c') | Key::Char('x') | Key::Char('v') | Key::Char('a')));
+                        if list_only && !list_focused { continue; }
+                        hit = Some(*cmd); break;
+                    }
+                }
+            }
+            if let Some(c) = hit { ui.consume_key(i); self.run_cmd(ui, c); return; }
+        }
+        if ui.key(Key::Tab, Mods::NONE) && list_focused { self.active = 1 - self.active; return; }
+        if ui.key(Key::Tab, Mods { ctrl: true, ..Mods::NONE }) { self.run_cmd(ui, "cm_NextTab"); return; }
+        if ui.key(Key::Tab, Mods { ctrl: true, shift: true, ..Mods::NONE }) { self.run_cmd(ui, "cm_PrevTab"); return; }
+        if !list_focused { return; }
+        self.panel_keys(ui);
+    }
+
+    fn panel_keys(&mut self, ui: &mut Ui) {
+        let none = Mods::NONE;
+        let shift = Mods { shift: true, ..none }; let ctrl = Mods { ctrl: true, ..none }; let alt = Mods { alt: true, ..none };
+        let a = self.active;
+        macro_rules! nav { ($e:expr) => { if let Err(e) = $e { self.error(&e); } }; }
+        if ui.key(Key::Enter, none) {
+            if !self.cmdline.trim().is_empty() { self.run_cmdline(ui, false); } else { self.open_current(ui); }
+            return;
+        }
+        if ui.key(Key::Enter, shift) {
+            if !self.cmdline.trim().is_empty() { self.run_cmdline(ui, true); return; }
+            let e = self.ap().current().cloned();
+            if let Some(e) = e { if !e.is_dir && matches!(self.ap().fs, Fs::Local) { util::open_terminal(&self.ap().cwd(), Some(&util::shell_quote(&e.path)), true); } }
+            return;
+        }
+        if ui.key(Key::Backspace, none) { if !self.cmdline.is_empty() { self.cmdline.pop(); } else { nav!(self.ap_mut().go_up()); } return; }
+        if ui.key(Key::PageUp, ctrl) { nav!(self.ap_mut().go_up()); return; }
+        if ui.key(Key::PageDown, ctrl) { let e = self.ap().current().cloned(); if e.is_some_and(|e| e.is_dir || crate::archive::is_archive_name(&e.name)) { self.open_current(ui); } return; }
+        if ui.key(Key::Char('\\'), ctrl) || ui.key(Key::Char('/'), ctrl) { nav!(self.ap_mut().go_root()); return; }
+        if ui.key(Key::Left, alt) { nav!(self.ap_mut().go_back()); return; }
+        if ui.key(Key::Right, alt) { nav!(self.ap_mut().go_forward()); return; }
+        if ui.key(Key::Down, alt) { ui.open_popup_at_mouse(Id::new(("hist-menu", a))); return; }
+        if ui.key(Key::Insert, none) { let p = self.ap_mut(); let r = p.table.cursor; p.toggle_mark(r, None); p.select_row(r + 1); return; }
+        if self.cmdline.is_empty() && ui.key(Key::Space, none) {
+            let p = self.ap_mut();
+            if let Some(e) = p.current().cloned() {
+                if !e.is_up() {
+                    if e.is_dir && e.dir_size.is_none() && (p.fs.is_local() || matches!(p.fs, Fs::Remote(_))) { p.calc_dir_sizes(vec![e.name.clone()]); }
+                    let r = p.table.cursor; p.toggle_mark(r, None);
+                    if config::b("space_moves_down") { p.select_row(r + 1); }
+                }
+            }
+            return;
+        }
+        // Shift+cursor marks
+        for k in [Key::Up, Key::Down, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
+            if ui.key(k, shift) {
+                let p = self.ap_mut();
+                let n = p.entries.len(); if n == 0 { return; }
+                let row = p.table.cursor;
+                let page = if p.mode == Mode::Full { 20 } else { p.brief_rows.max(1) };
+                let target = match k { Key::Up => row.saturating_sub(1), Key::Down => row + 1, Key::Home => 0, Key::End => n - 1, Key::PageUp => row.saturating_sub(page), _ => row + page }.min(n - 1);
+                let st = p.current().filter(|e| !e.is_up()).map(|e| !p.marked.contains(&e.name));
+                let rng: Vec<usize> = if matches!(k, Key::Up | Key::Down) { vec![row] } else if target > row { (row..target).collect() } else { (target + 1..=row).collect() };
+                for r in rng { p.toggle_mark(r, Some(st.unwrap_or(true))); }
+                p.select_row(target);
+                return;
+            }
+        }
+        // + - * / selection
+        let main_kb = config::b("plusminus_main") && self.cmdline.is_empty() && self.ap().qs_buffer.is_empty();
+        if ui.key(Key::NumPlus, none) || (main_kb && (ui.key(Key::Char('+'), none) || ui.key(Key::Char('+'), shift))) { self.run_cmd(ui, "cm_SelectGroup"); return; }
+        if ui.key(Key::NumMinus, none) || (main_kb && ui.key(Key::Char('-'), none)) { self.run_cmd(ui, "cm_UnselectGroup"); return; }
+        if ui.key(Key::NumPlus, ctrl) || ui.key(Key::Char('+'), ctrl) || ui.key(Key::Char('='), ctrl) { self.run_cmd(ui, "cm_SelectAll"); return; }
+        if ui.key(Key::NumMinus, ctrl) || ui.key(Key::Char('-'), ctrl) { self.run_cmd(ui, "cm_ClearAll"); return; }
+        if ui.key(Key::NumPlus, alt) { self.ap_mut().select_same_ext(true); return; }
+        if ui.key(Key::NumMinus, alt) { self.ap_mut().select_same_ext(false); return; }
+        if ui.key(Key::NumMul, none) || (main_kb && (ui.key(Key::Char('*'), none) || ui.key(Key::Char('*'), shift))) { self.run_cmd(ui, "cm_InvertSelection"); return; }
+        if ui.key(Key::NumMul, shift) { self.run_cmd(ui, "cm_ExchangeSelBoth"); return; }
+        if ui.key(Key::NumDiv, none) { self.run_cmd(ui, "cm_RestoreSelection"); return; }
+        if ui.key(Key::Menu, none) { ui.open_popup_at_mouse(Id::new("ctx-menu")); return; }
+        if ui.key(Key::Escape, none) {
+            let p = self.ap_mut();
+            if !p.qs_buffer.is_empty() { p.qs_buffer.clear(); return; }
+            if p.filter_fn_pat.is_some() { p.clear_quick_filter(); return; }
+            if !self.cmdline.is_empty() { self.cmdline.clear(); }
+            return;
+        }
+        // letters: quick search (Alt / Ctrl+Alt / letters) or into the command line
+        let mode = config::s("quicksearch_mode");
+        for (i, k, m) in ui.pending_keys() {
+            let Key::Char(c) = k else {
+                if !matches!(k, Key::F(_)) && !self.ap().qs_buffer.is_empty() { self.ap_mut().qs_buffer.clear(); }
+                continue;
+            };
+            let qs = (mode == "ctrlalt" && m.ctrl && m.alt) || (mode == "alt" && m.alt && !m.ctrl) || ((mode == "letters" || mode == "letters_dialog") && !m.alt && !m.ctrl);
+            if qs {
+                ui.consume_key(i);
+                let ch = if m.shift { c.to_uppercase().to_string() } else { c.to_string() };
+                if mode == "letters_dialog" || ((mode == "ctrlalt" || mode == "alt") && config::b("qs_show_dialog")) { self.ap_mut().open_quick(&ch, None); }
+                else { self.ap_mut().quick_invisible(&ch); }
+                let _ = ui.take_text();
+                return;
+            }
+        }
+        let typed = ui.take_text();
+        let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
+        if !typed.is_empty() && !ui.mods().ctrl && !ui.mods().alt && typed != " " {
+            self.ap_mut().qs_buffer.clear();
+            self.cmdline.push_str(&typed);
+            self.cmd_focus = true;
+        }
+    }
+}
+
+impl App for PixelApp {
+    fn update(&mut self, ui: &mut Ui) {
+        let had_input = !ui.input().keys.is_empty() || !ui.input().pressed.is_empty() || !ui.input().released.is_empty() || !ui.input().text.is_empty();
+        self.frame(ui);
+        if had_input { ui.repaint(); }
+        // context menu also when the key handler returned early
+        self.context_menu(ui);
+    }
+    fn on_close(&mut self) -> bool {
+        if !self.jobs.is_empty() { return false; }
+        self.save_state();
+        if config::b("confirm_exit") && self.dialogs.iter().all(|d| !d.is_exit_confirm()) { self.dialogs.push(Dialog::confirm_exit()); return false; }
+        for c in crate::remote::connections() { crate::remote::unregister(&c); }
+        true
+    }
+    fn on_exit(&mut self) { self.save_state(); }
+}
