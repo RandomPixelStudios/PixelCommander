@@ -1,0 +1,80 @@
+# Builds the Linux downloads of the Rust version (.deb and AppImage) on an older Ubuntu, so they run on
+# most distributions, and attaches them to the release.
+name: Linux build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the files to (e.g. v2.1.0); empty = test build, files only as artifact"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      OPENSSL_STATIC: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config dpkg-dev libfuse2 xvfb libxkbcommon-x11-0
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Self-test and linked libraries
+        run: |
+          ldd target/release/pixelcommander
+          if ldd target/release/pixelcommander | grep -q "libssl"; then echo "OpenSSL must be linked statically"; exit 1; fi
+          ./target/release/pixelcommander --self-test
+
+      - name: Start the GUI for a few seconds
+        run: |
+          xvfb-run -a sh -c './target/release/pixelcommander & p=$!; sleep 6; kill -0 $p && kill $p && echo "gui ok"'
+
+      - name: .deb
+        run: ./build-deb.sh && dpkg-deb --info dist/*.deb
+
+      - name: AppImage
+        run: ./build-appimage.sh
+
+      - name: Test the packages
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          pixelcommander --self-test
+          chmod +x dist/*.AppImage
+          ./dist/*.AppImage --self-test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+
+      - name: Upload to release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          # replace any older .deb (e.g. from the Python version) with the Rust one
+          for a in $(gh release view "$TAG" --json assets -q '.assets[].name' | grep -E '\.deb$|\.AppImage$' || true); do
+            gh release delete-asset "$TAG" "$a" -y
+          done
+          gh release upload "$TAG" dist/*.deb dist/*.AppImage --clobber

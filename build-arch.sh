@@ -10,7 +10,7 @@ cargo build --release
 BUILD=$(mktemp -d); P="$BUILD/pkg"; trap 'rm -rf "$BUILD"' EXIT
 install -Dm 0755 target/release/pixelcommander "$P/usr/bin/pixelcommander"
 strip "$P/usr/bin/pixelcommander"
-sed 's/;Qt;/;/' packaging/pixelcommander.desktop > "$BUILD/d"
+cp packaging/pixelcommander.desktop "$BUILD/d"
 install -Dm 0644 "$BUILD/d" "$P/usr/share/applications/pixelcommander.desktop"
 install -Dm 0644 assets/pixelcommander.png "$P/usr/share/pixmaps/pixelcommander.png"
 install -Dm 0644 LICENSE "$P/usr/share/licenses/$PKG/LICENSE"
