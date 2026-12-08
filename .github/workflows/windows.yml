@@ -28,7 +28,6 @@ jobs:
       - uses: ilammy/setup-nasm@v1
 
       - uses: Swatinem/rust-cache@v2
-        with:
 
       - name: Install packaging tools
         run: |
