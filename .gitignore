@@ -4,3 +4,6 @@
 *.pkg.tar.*
 /pkg/
 packaging/windows/pixelcommander.ico
+/flatpak/
+/pixelcommander/
+__pycache__/
