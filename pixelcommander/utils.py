@@ -416,7 +416,17 @@ def installed_terminals():
 
 
 def open_terminal(cwd, cmd=None, hold=True):
-    return _detach(terminal_args(cmd, cwd, hold), cwd=cwd)
+    args = terminal_args(cmd, cwd, hold)
+    if IS_WINDOWS:
+        # PixelCommander is a GUI (windowed) app without a console. A console program started
+        # with redirected std handles and no console of its own runs invisibly, so give it a
+        # new console window and leave its handles alone.
+        try:
+            subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            return True
+        except OSError:
+            return False
+    return _detach(args, cwd=cwd)
 
 
 def is_executable_file(path):
