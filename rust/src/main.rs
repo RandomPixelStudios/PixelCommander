@@ -1,6 +1,6 @@
-//! PixelCommander 2.0.1 (Rust port, built on pixelqt). Work in progress: two panels so far.
+//! PixelCommander 2.0.1 (Rust port, built on pixelui). Work in progress: two panels so far.
 mod panel;
-use pixelqt::prelude::*;
+use pixelui::prelude::*;
 
 fn main() {
     let home = std::path::PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or("/".into()));

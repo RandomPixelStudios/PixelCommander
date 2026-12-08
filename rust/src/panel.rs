@@ -1,5 +1,5 @@
 //! A file panel: folders first in [brackets], Enter/double click opens, Backspace goes up.
-use pixelqt::prelude::*;
+use pixelui::prelude::*;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 fn list(dir: &PathBuf) -> Vec<String> {

@@ -1133,13 +1133,13 @@ name = "pixelcommander"
 version = "2.0.1"
 dependencies = [
  "open",
- "pixelqt",
+ "pixelui",
 ]
 
 [[package]]
-name = "pixelqt"
+name = "pixelui"
 version = "0.1.0"
-source = "git+https://github.com/RandomPixelStudios/pixelqt#3a24d454770e7192939542db43a1c546728e2a12"
+source = "git+https://github.com/RandomPixelStudios/pixelui#d4cf1643dfdf54607d05c9ce878ddaded2c78db6"
 dependencies = [
  "fontdue",
  "softbuffer",
