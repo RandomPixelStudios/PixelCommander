@@ -41,6 +41,9 @@
     <control>pointing</control>
   </supports>
   <releases>
+    <release version="2.0.1" date="2026-12-08">
+      <description><p>Windows: "Open terminal" opens a visible console window again.</p></description>
+    </release>
     <release version="2.0.0" date="2026-12-06">
       <description>
         <p>First-start setup (language, license, terminal, theme), German, Spanish and Portuguese translations, more terminals detected, option to become the default file manager.</p>
