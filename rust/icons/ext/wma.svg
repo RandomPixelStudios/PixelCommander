@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<path d="M7 2h12.5L27 9.5V28a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#fbfbfb" stroke="#c4c4c4"/>
+<path d="M19.5 2v5.5a2 2 0 0 0 2 2H27" fill="#e6e6e6" stroke="#c4c4c4"/>
+<path d="M12.5 14.5V7.5l7-1.6v7" fill="none" stroke="#9333ea" stroke-width="1.6"/><circle cx="10.8" cy="14.6" r="1.9" fill="#9333ea"/><circle cx="17.8" cy="13" r="1.9" fill="#9333ea"/>
+<rect x="3" y="19" width="22" height="9.5" rx="2" fill="#9333ea"/>
+<text x="14" y="27.2" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="9.0"
+ fill="#ffffff" text-anchor="middle">WMA</text>
+</svg>

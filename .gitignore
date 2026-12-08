@@ -11,3 +11,4 @@ dist/
 .flatpak-builder/
 packaging/windows/version_info.txt
 rust/target/
+rust/.cargo/config.toml

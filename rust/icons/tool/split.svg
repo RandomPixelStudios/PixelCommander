@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs>
+<linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa9ff"/><stop offset="1" stop-color="#1f6fd6"/></linearGradient>
+<linearGradient id="gG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6ad48a"/><stop offset="1" stop-color="#1f9a4e"/></linearGradient>
+<linearGradient id="gR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a7a"/><stop offset="1" stop-color="#d63035"/></linearGradient>
+<linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd767"/><stop offset="1" stop-color="#f7bd34"/></linearGradient>
+<linearGradient id="gAb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8a317"/><stop offset="1" stop-color="#d18b0c"/></linearGradient>
+<linearGradient id="gS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a7b1bf"/><stop offset="1" stop-color="#6b7684"/></linearGradient>
+<linearGradient id="gD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b4555"/><stop offset="1" stop-color="#1f2630"/></linearGradient>
+<linearGradient id="gW" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef1f5"/></linearGradient>
+<linearGradient id="gBr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dba56a"/><stop offset="1" stop-color="#b07a43"/></linearGradient>
+<linearGradient id="gL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8f4ff"/><stop offset="1" stop-color="#b9dcff"/></linearGradient>
+</defs><path d="M7.5 2H20L26 8V28.5A1.5 1.5 0 0 1 24.5 30H7.5A1.5 1.5 0 0 1 6 28.5V3.5A1.5 1.5 0 0 1 7.5 2z" fill="url(#gW)" stroke="#b8bec7" stroke-linejoin="round"/><path d="M20 2V6.8A1.2 1.2 0 0 0 21.2 8H26" fill="#e3e6ea" stroke="#b8bec7" stroke-linejoin="round"/><path d="M9.5 8h12" fill="none" stroke="#9aa4b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.5 11.5h12" fill="none" stroke="#9aa4b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.5 21h12" fill="none" stroke="#9aa4b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.5 24.5h12" fill="none" stroke="#9aa4b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 15.5h28" fill="none" stroke="#d63035" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.5 2"/></svg>

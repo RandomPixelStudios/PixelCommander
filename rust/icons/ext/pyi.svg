@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<path d="M7 2h12.5L27 9.5V28a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#fbfbfb" stroke="#c4c4c4"/>
+<path d="M19.5 2v5.5a2 2 0 0 0 2 2H27" fill="#e6e6e6" stroke="#c4c4c4"/>
+<path d="M14 5.5c-3 0-3.4 1-3.4 2.3V9.6H14v.6H8.8C7.4 10.2 6.6 11.3 6.6 13s.8 2.8 2.2 2.8h1.4v-1.9c0-1.4 1.2-2.5 2.6-2.5h3.4c1.1 0 2-.9 2-2V7.8c0-1.3-1-2.3-4.2-2.3z" fill="#3a74a8"/><path d="M14 18c3 0 3.4-1 3.4-2.3v-1.8H14v-.6h5.2c1.4 0 2.2-1.1 2.2-2.8s-.8-2.8-2.2-2.8h-1.4v1.9c0 1.4-1.2 2.5-2.6 2.5h-3.4c-1.1 0-2 .9-2 2v1.6c0 1.3 1 2.3 4.2 2.3z" fill="#f7c833"/><circle cx="12.4" cy="7.3" r=".7" fill="#fff"/><circle cx="15.6" cy="16.2" r=".7" fill="#fff"/>
+<rect x="3" y="19" width="22" height="9.5" rx="2" fill="#3a74a8"/>
+<text x="14" y="27.2" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="9.0"
+ fill="#ffffff" text-anchor="middle">PYI</text>
+</svg>

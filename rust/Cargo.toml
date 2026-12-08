@@ -2,7 +2,44 @@
 name = "pixelcommander"
 version = "2.0.1"
 edition = "2024"
+description = "Two-panel file manager in the style of Total Commander"
+license = "MIT"
+repository = "https://github.com/RandomPixelStudios/PixelCommander"
 
 [dependencies]
 pixelui = { git = "https://github.com/RandomPixelStudios/pixelui" }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = "0.4"
 open = "5"
+trash = "5"
+zip = { version = "2", default-features = false, features = ["deflate", "bzip2", "time"] }
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.4"
+xz2 = { version = "0.1", features = ["static"] }
+zstd = "0.13"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico"] }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
+ureq = "2"
+suppaftp = { version = "6", features = ["native-tls"] }
+native-tls = "0.2"
+ssh2 = "0.9"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+crc32fast = "1"
+regex = "1"
+filetime = "0.2"
+shlex = "1"
+notify = "6"
+similar = "2"
+encoding_rs = "0.8"
+dirs = "5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

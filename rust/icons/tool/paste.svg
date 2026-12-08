@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs>
+<linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa9ff"/><stop offset="1" stop-color="#1f6fd6"/></linearGradient>
+<linearGradient id="gG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6ad48a"/><stop offset="1" stop-color="#1f9a4e"/></linearGradient>
+<linearGradient id="gR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a7a"/><stop offset="1" stop-color="#d63035"/></linearGradient>
+<linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd767"/><stop offset="1" stop-color="#f7bd34"/></linearGradient>
+<linearGradient id="gAb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8a317"/><stop offset="1" stop-color="#d18b0c"/></linearGradient>
+<linearGradient id="gS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a7b1bf"/><stop offset="1" stop-color="#6b7684"/></linearGradient>
+<linearGradient id="gD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b4555"/><stop offset="1" stop-color="#1f2630"/></linearGradient>
+<linearGradient id="gW" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef1f5"/></linearGradient>
+<linearGradient id="gBr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dba56a"/><stop offset="1" stop-color="#b07a43"/></linearGradient>
+<linearGradient id="gL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8f4ff"/><stop offset="1" stop-color="#b9dcff"/></linearGradient>
+</defs><rect x="3" y="5" width="18" height="23" rx="2.5" fill="url(#gBr)"/><rect x="5.5" y="9" width="13" height="16.5" rx="1" fill="#ffffff"/><rect x="7" y="3.5" width="10" height="5" rx="1.6" fill="url(#gS)"/><path d="M15.5 12H24.5L29 16.5V28.5A1.5 1.5 0 0 1 27.5 30H15.5A1.5 1.5 0 0 1 14 28.5V13.5A1.5 1.5 0 0 1 15.5 12z" fill="url(#gW)" stroke="#b8bec7" stroke-linejoin="round"/><path d="M24.5 12V15.3A1.2 1.2 0 0 0 25.7 16.5H29" fill="#e3e6ea" stroke="#b8bec7" stroke-linejoin="round"/><path d="M16.5 19h8" fill="none" stroke="#2b7cd3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 22.2h8" fill="none" stroke="#9aa4b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 25.4h5.2" fill="none" stroke="#9aa4b2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>

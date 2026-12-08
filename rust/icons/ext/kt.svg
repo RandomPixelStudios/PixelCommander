@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<path d="M7 2h12.5L27 9.5V28a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#fbfbfb" stroke="#c4c4c4"/>
+<path d="M19.5 2v5.5a2 2 0 0 0 2 2H27" fill="#e6e6e6" stroke="#c4c4c4"/>
+<defs><linearGradient id="k" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e44857"/><stop offset=".5" stop-color="#c711e1"/><stop offset="1" stop-color="#7f52ff"/></linearGradient></defs><path d="M8.5 5.5h10l-5 5 5 5.5h-10z" fill="url(#k)"/>
+<rect x="3" y="19" width="22" height="9.5" rx="2" fill="#7f52ff"/>
+<text x="14" y="27.2" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="9.0"
+ fill="#ffffff" text-anchor="middle">KT</text>
+</svg>
