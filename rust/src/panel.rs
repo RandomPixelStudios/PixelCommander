@@ -513,6 +513,7 @@ impl Panel {
             let m = resp.mods;
             if m.ctrl { self.toggle_mark(r, None); }
             else if m.shift { let a = self.table.cursor.min(r); let b = self.table.cursor.max(r); for i in a..=b { self.toggle_mark(i, Some(true)); } }
+            self.table.cursor = r;
             self.qs_buffer.clear();
         }
         if let Some(r) = resp.double_clicked { ev.push(PanelEvent::Open(r)); }

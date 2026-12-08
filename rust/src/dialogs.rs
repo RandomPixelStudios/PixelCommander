@@ -104,7 +104,7 @@ impl Dialog {
     pub fn network() -> Self {
         Self::new(&tr("Network connection"), 560.0, 400.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None })
     }
-    pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 760.0, 560.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
+    pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::new(crate::settings::Wizard::default()))) }
     pub fn keyboard() -> Self { Self::new(&tr("Keyboard shortcuts"), 640.0, 560.0, Kind::Keyboard { st: TableState::default() }) }
     pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 300.0, Kind::About) }

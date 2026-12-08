@@ -495,7 +495,7 @@ impl Search {
         let r = ui.take_top(rh + 8.0);
         let c = r.split_h(&[Len::Px(130.0), Len::Px(130.0), Len::Px(130.0), Len::Px(130.0), Len::Px(150.0), Len::Fill(1.0)], 6.0);
         let running = self.running.is_some();
-        if (ui.button_default(c[0], &tr(if running { "Stop" } else { "Start search" })).clicked) || ((r1.submitted || r2.submitted || r3.submitted) && !running) {
+        if (ui.button_default(c[0], &tr(if running { "Stop" } else { "Start search" })).clicked) || ((r1.submitted || r2.submitted || r3.submitted || ui.key(Key::Enter, Mods::NONE)) && !running) {
             if running { if let Some((_, s)) = &self.running { s.store(true, Ordering::Relaxed); } } else { self.start(ui); }
         }
         let cur = self.results.get(self.st.cursor).cloned();
