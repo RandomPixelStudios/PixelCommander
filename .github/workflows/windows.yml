@@ -29,7 +29,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust
 
       - name: Install packaging tools
         run: |
@@ -40,20 +39,19 @@ jobs:
       - name: Version
         id: v
         shell: bash
-        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Icon
-        run: python packaging/windows/make_ico.py rust/assets/pixelcommander.png packaging/windows/pixelcommander.ico
+        run: python packaging/windows/make_ico.py assets/pixelcommander.png packaging/windows/pixelcommander.ico
 
       - name: Build
-        working-directory: rust
         run: cargo build --release
 
       - name: Test the built .exe
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build/PixelCommander | Out-Null
-          Copy-Item rust/target/release/pixelcommander.exe build/PixelCommander/PixelCommander.exe
+          Copy-Item target/release/pixelcommander.exe build/PixelCommander/PixelCommander.exe
           Copy-Item LICENSE, README.md build/PixelCommander/
           $vi = (Get-Item build/PixelCommander/PixelCommander.exe).VersionInfo
           $vi | Format-List ProductName, ProductVersion, FileVersion, CompanyName

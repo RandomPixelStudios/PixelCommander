@@ -142,19 +142,19 @@ winget upgrade RandomPixelStudios.PixelCommander
 
 | Distribution | File | Install |
 |---|---|---|
-| Any distribution | `PixelCommander-<version>-x86_64.AppImage` | `chmod +x PixelCommander-*.AppImage`, then run it |
-| Debian, Ubuntu, Mint | `pixelcommander_<version>_all.deb` | `sudo apt install ./pixelcommander_<version>_all.deb` |
-| Arch, Manjaro, EndeavourOS | `pixelcommander-<version>-1-any.pkg.tar.zst` | `sudo pacman -U pixelcommander-<version>-1-any.pkg.tar.zst` |
+| Arch, Manjaro, EndeavourOS, CachyOS | `pixelcommander-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U pixelcommander-<version>-1-x86_64.pkg.tar.zst` |
+| Debian, Ubuntu, Mint | `.deb` | coming soon for the Rust version |
+| Any distribution | AppImage | coming soon for the Rust version |
 
-Optional: `python3-paramiko` for SFTP, `7zip` or `p7zip-full` and `unrar` for more archive formats,
-`gvfs` for SMB and WebDAV shares. The AppImage already includes Qt and SFTP support.
+PixelCommander is a single native program: no Python, Qt or other runtime needed.
+Optional: `7zip` and `unrar` for more archive formats.
 
 </details>
 
 ## Install on Linux
 
 Native package repositories for Debian, Ubuntu and Arch Linux. Keep PixelCommander up to date
-directly through your distribution's package manager. **Supported CPU:** `x86_64` · `aarch64` (the packages are architecture-independent)
+directly through your distribution's package manager. **Supported CPU:** `x86_64`
 
 ### Ubuntu / Debian
 
@@ -251,21 +251,19 @@ Press <kbd>F1</kbd> in the app for the complete list. Every shortcut can be chan
 <summary><b>Run or build from source</b></summary>
 <br>
 
-PixelCommander is plain Python 3 with PyQt6. PyQt5 works too.
+PixelCommander is written in Rust and uses its own GUI toolkit,
+[pixelui](https://github.com/RandomPixelStudios/pixelui). You need a Rust toolchain; on Linux also
+the OpenSSL development files (`libssl-dev` on Debian/Ubuntu, `openssl` on Arch).
 
 ```sh
 git clone https://github.com/RandomPixelStudios/PixelCommander
 cd PixelCommander
-pip install PyQt6 paramiko      # or your distribution's packages
-./run.sh                        # or: python3 -m pixelcommander
+cargo run --release
 ```
 
 | Script | Builds |
 |---|---|
-| `./build-deb.sh` | Debian / Ubuntu package |
-| `./build-arch.sh` | Arch Linux package, or `makepkg -si` with the `PKGBUILD` |
-| `./build-appimage.sh` | AppImage |
-| `./flatpak/build.sh` | Flatpak |
+| `./build-arch.sh` | Arch Linux package (`dist/pixelcommander-<version>-1-x86_64.pkg.tar.zst`) |
 | GitHub Action `windows.yml` | Windows setup, MSI and portable zip, built for every release |
 
 </details>
@@ -274,7 +272,7 @@ pip install PyQt6 paramiko      # or your distribution's packages
 <summary><b>Platform notes</b></summary>
 <br>
 
-PixelCommander is developed on Linux and runs on Windows too. GVFS network mounts and Unix owners and groups
+PixelCommander is developed on Linux and runs on Windows too. Unix owners and groups
 are Linux-only; SFTP and FTP work everywhere.
 
 </details>
@@ -286,6 +284,6 @@ Free and open source under the [MIT license](LICENSE).
 <br>
 
 <p align="center">
-  <img src="pixelcommander/pixelcommander.png" alt="" width="56"><br>
+  <img src="assets/pixelcommander.png" alt="" width="56"><br>
   <sub><b>PixelCommander</b> by Random Pixel Studios<br>If you like it, star the repository – it really helps.</sub>
 </p>
