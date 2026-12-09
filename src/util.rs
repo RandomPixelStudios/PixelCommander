@@ -390,7 +390,7 @@ pub fn disk_free(path: &str) -> Option<(u64, u64)> {
         use std::time::{Duration, Instant};
         static CACHE: Mutex<Vec<(String, Instant, Option<(u64, u64)>)>> = Mutex::new(Vec::new());
         #[link(name = "kernel32")]
-        extern "system" { fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32; }
+        unsafe extern "system" { fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32; }
         let mut cache = CACHE.lock().ok()?;
         if let Some(e) = cache.iter().find(|e| e.0 == path && e.1.elapsed() < Duration::from_secs(2)) { return e.2; }
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
