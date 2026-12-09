@@ -385,10 +385,22 @@ pub fn disk_free(path: &str) -> Option<(u64, u64)> {
     }
     #[cfg(windows)]
     {
-        let out = Command::new("powershell").args(["-NoProfile", "-Command",
-            &format!("$d=Get-PSDrive -Name '{}'; \"$($d.Free) $($d.Used)\"", &path[..1])]).stdin(Stdio::null()).output().ok()?;
-        let s = String::from_utf8_lossy(&out.stdout); let v: Vec<u64> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-        return (v.len() == 2).then(|| (v[0], v[0] + v[1]));
+        // Native call: no PowerShell process, no console window. Cached because the drive bar asks every frame.
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        static CACHE: Mutex<Vec<(String, Instant, Option<(u64, u64)>)>> = Mutex::new(Vec::new());
+        #[link(name = "kernel32")]
+        extern "system" { fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32; }
+        let mut cache = CACHE.lock().ok()?;
+        if let Some(e) = cache.iter().find(|e| e.0 == path && e.1.elapsed() < Duration::from_secs(2)) { return e.2; }
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } != 0;
+        let r = ok.then_some((avail, total));
+        cache.retain(|e| e.0 != path);
+        if cache.len() > 32 { cache.clear(); }
+        cache.push((path.to_string(), Instant::now(), r));
+        return r;
     }
     #[allow(unreachable_code)] None
 }
