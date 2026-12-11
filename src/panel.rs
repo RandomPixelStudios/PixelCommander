@@ -144,14 +144,13 @@ impl Panel {
         let name = self.current().map(|e| e.name.clone());
         let row = self.table.cursor;
         let sizes: Vec<(String, u64)> = self.all.iter().filter_map(|e| e.dir_size.map(|s| (e.name.clone(), s))).collect();
-        if let Fs::Local = self.fs {
-            if !std::path::Path::new(&self.inner).is_dir() {
+        if let Fs::Local = self.fs
+            && !std::path::Path::new(&self.inner).is_dir() {
                 let mut p = self.inner.clone();
                 while !util::is_root(&p) && !std::path::Path::new(&p).is_dir() { p = util::parent_dir(&p); }
                 let _ = self.set_location(&p, None, true, false);
                 return;
             }
-        }
         let Ok(mut entries) = self.fs.list(&self.inner, config::b("show_hidden")) else { return };
         for e in entries.iter_mut() { if let Some(s) = sizes.iter().find(|x| x.0 == e.name) { e.dir_size = Some(s.1); } }
         self.all = entries;
@@ -572,18 +571,15 @@ impl Panel {
             self.handle_list_response(ui, &r2, ev);
         } else { let r2 = resp.clone(); self.handle_list_response(ui, &r2, ev); }
         // inline rename editor
-        if let Some((name, mut text)) = self.renaming.take() {
-            if let Some(row) = self.row_of(&name) {
-                if row >= self.table.scroll && row < self.table.scroll + resp.rows_visible {
+        if let Some((name, mut text)) = self.renaming.take()
+            && let Some(row) = self.row_of(&name)
+                && row >= self.table.scroll && row < self.table.scroll + resp.rows_visible {
                     let y = r.y + 1.0 + rh + (row - self.table.scroll) as f32 * rh;
                     let x0 = r.x + 1.0 + isz as f32 + 6.0;
                     let w = cols.first().map(|c| c.width).unwrap_or(200.0) - isz as f32 - 6.0;
                     let er = Rect::new(x0, y, w.max(120.0), rh);
                     self.rename_editor(ui, er, name, &mut text, ev);
-                    return;
                 }
-            }
-        }
     }
 
     fn rename_editor(&mut self, ui: &mut Ui, er: Rect, name: String, text: &mut String, ev: &mut Vec<PanelEvent>) {
@@ -596,7 +592,7 @@ impl Panel {
         }
         let resp = ui.text_edit(rid, er, text);
         if resp.submitted {
-            if let Some(e) = self.entries.iter().find(|e| e.name == name).cloned() { if *text != name && !text.is_empty() { ev.push(PanelEvent::Rename(e, text.clone())); } }
+            if let Some(e) = self.entries.iter().find(|e| e.name == name).cloned() && *text != name && !text.is_empty() { ev.push(PanelEvent::Rename(e, text.clone())); }
             ev.push(PanelEvent::Focus);
         } else if ui.key(Key::Escape, Mods::NONE) || (resp.lost_focus && !first) { ev.push(PanelEvent::Focus); }
         else { self.renaming = Some((name, std::mem::take(text))); }
@@ -649,7 +645,7 @@ impl Panel {
         if thumbs { if ui.scrollbar_v(self.id.with("vsb"), vsb_r, &mut off, lines as f32, per as f32) { self.table.scroll = off as usize; } }
         else if ui.scrollbar_h(self.id.with("hsb"), sb_r, &mut off, lines as f32, per as f32) { self.table.scroll = off as usize; }
         let resp = ui.interact(area, self.id.with("brief"));
-        let mut tr_ = TableResponse { response: resp.clone(), ..Default::default() };
+        let mut tr_ = TableResponse { response: resp, ..Default::default() };
         let hit = |mx: f32, my: f32, scroll: usize| -> Option<usize> {
             if !area.contains(mx, my) { return None; }
             let cx = ((mx - area.x) / cw) as usize; let cy = ((my - area.y) / ch) as usize;
@@ -659,15 +655,15 @@ impl Panel {
         };
         if let Some((mx, my)) = ui.mouse() {
             let h = hit(mx, my, self.table.scroll);
-            if resp.pressed { if let Some(i) = h { tr_.clicked = Some(i); tr_.mods = resp.mods; } }
+            if resp.pressed && let Some(i) = h { tr_.clicked = Some(i); tr_.mods = resp.mods; }
             if resp.double_clicked { tr_.double_clicked = h; }
             if resp.right_clicked { tr_.right_clicked = Some(h); if let Some(i) = h { self.table.cursor = i; } }
             if resp.dragging && h.is_some() && resp.drag_delta != (0.0, 0.0) { tr_.drag_started = h; }
         }
-        if let Some(i) = tr_.clicked { if !(tr_.mods.ctrl || tr_.mods.shift) { self.table.cursor = i; } }
+        if let Some(i) = tr_.clicked && !(tr_.mods.ctrl || tr_.mods.shift) { self.table.cursor = i; }
         let prev_cursor = self.table.cursor;
         self.handle_list_response(ui, &tr_, ev);
-        if let Some(i) = tr_.clicked { if tr_.mods.ctrl || tr_.mods.shift { self.table.cursor = i; } }
+        if let Some(i) = tr_.clicked && (tr_.mods.ctrl || tr_.mods.shift) { self.table.cursor = i; }
         let _ = prev_cursor;
         // paint
         self.thumb_budget = 6;
@@ -701,14 +697,13 @@ impl Panel {
         }
         if self.thumb_budget == 0 { ui.repaint_after(Duration::from_millis(16)); }
         // inline rename
-        if let Some((name, mut text)) = self.renaming.take() {
-            if let Some(i) = self.row_of(&name) {
+        if let Some((name, mut text)) = self.renaming.take()
+            && let Some(i) = self.row_of(&name) {
                 let (cx, cy) = if thumbs { (i % cols, i / cols) } else { (i / rows, i % rows) };
                 let (cx, cy) = if thumbs { (cx, cy.saturating_sub(self.table.scroll)) } else { (cx.saturating_sub(self.table.scroll), cy) };
                 let er = Rect::new(area.x + cx as f32 * cw + if thumbs { 0.0 } else { isz as f32 + 6.0 }, area.y + cy as f32 * ch + if thumbs { isz as f32 + 4.0 } else { 0.0 }, cw.max(160.0), ui.row_height());
                 self.rename_editor(ui, er, name, &mut text, ev);
             }
-        }
     }
 
     fn thumb(&mut self, path: &str, ui: &mut Ui) -> Option<Image> {
@@ -739,7 +734,7 @@ impl Panel {
             for s in subs { walk(&crate::util::join(p, &s), depth + 1, open, hidden, out); }
         }
         walk(&root, 0, &self.tree_open, show_hidden, &mut rows);
-        if let Some(i) = rows.iter().position(|x| x.0 == self.inner) { if self.tree_state.cursor != i && !ui.any_active() { self.tree_state.cursor = i; self.tree_state.ensure_visible(((r.h / ui.row_height()) as usize).max(1)); } }
+        if let Some(i) = rows.iter().position(|x| x.0 == self.inner) && self.tree_state.cursor != i && !ui.any_active() { self.tree_state.cursor = i; self.tree_state.ensure_visible(((r.h / ui.row_height()) as usize).max(1)); }
         let rh = ui.row_height();
         let mut cols = [Column::new(tr("Folder"), r.w)];
         let opts = TableOpts { header: false, row_height: rh, focused, show_cursor: true, alt_rows: false, grid: false, sort: None, keyboard: focused };
@@ -762,12 +757,11 @@ impl Panel {
         for p in toggles { if !self.tree_open.remove(&p) { self.tree_open.insert(p); } }
         if resp.response.pressed { ev.push(PanelEvent::Focus); }
         if focused {
-            if ui.key(Key::Right, Mods::NONE) { if let Some(x) = rows.get(self.tree_state.cursor) { self.tree_open.insert(x.0.clone()); } }
-            if ui.key(Key::Left, Mods::NONE) { if let Some(x) = rows.get(self.tree_state.cursor) { if !self.tree_open.remove(&x.0) { let p = util::parent_dir(&x.0); let _ = self.set_location(&p, None, true, false); } } }
+            if ui.key(Key::Right, Mods::NONE) && let Some(x) = rows.get(self.tree_state.cursor) { self.tree_open.insert(x.0.clone()); }
+            if ui.key(Key::Left, Mods::NONE) && let Some(x) = rows.get(self.tree_state.cursor) && !self.tree_open.remove(&x.0) { let p = util::parent_dir(&x.0); let _ = self.set_location(&p, None, true, false); }
         }
-        if resp.cursor_moved || resp.clicked.is_some() {
-            if let Some(x) = rows.get(self.tree_state.cursor) { if x.0 != self.inner { let p = x.0.clone(); if let Err(e) = self.set_location(&p, None, true, false) { ev.push(PanelEvent::Error(e)); } } }
-        }
+        if (resp.cursor_moved || resp.clicked.is_some())
+            && let Some(x) = rows.get(self.tree_state.cursor) && x.0 != self.inner { let p = x.0.clone(); if let Err(e) = self.set_location(&p, None, true, false) { ev.push(PanelEvent::Error(e)); } }
         if let Some(r) = resp.right_clicked { let _ = r; ev.push(PanelEvent::Context(None)); }
     }
 }

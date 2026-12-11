@@ -17,9 +17,8 @@ pub const UNKNOWN_HOST: &str = "UNKNOWN_HOST_KEY:";
 pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes(); let mut out = Vec::new(); let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
-        }
+        if b[i] == b'%' && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
         out.push(b[i]); i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -131,7 +130,7 @@ fn parse_list_line(line: &str) -> Option<(String, bool, u64, Option<i64>, u32, O
     let typ = perms.as_bytes()[0];
     let mut name = parts[8].to_string();
     let mut target = None;
-    if typ == b'l' { if let Some((n, t)) = name.clone().split_once(" -> ") { name = n.into(); target = Some(t.to_string()); } }
+    if typ == b'l' && let Some((n, t)) = name.clone().split_once(" -> ") { name = n.into(); target = Some(t.to_string()); }
     let mut mode = 0u32;
     for (i, ch) in perms[1..10].chars().enumerate() { if ch != '-' { mode |= 1 << (8 - i); } }
     mode |= match typ { b'd' => 0o040000, b'l' => 0o120000, _ => 0o100000 };
@@ -291,7 +290,7 @@ impl RemoteFs {
         let alive = match c.as_mut() { Some(Conn::Ftp(s)) => s.noop().is_ok(), Some(Conn::Sftp(sess, _)) => sess.authenticated(), None => false };
         if !alive { *c = Some(self.spec.connect()?); }
         let r = f(c.as_mut().unwrap());
-        if r.is_err() { if let Some(Conn::Ftp(s)) = c.as_mut() { if s.noop().is_err() { *c = None; } } }
+        if r.is_err() && let Some(Conn::Ftp(s)) = c.as_mut() && s.noop().is_err() { *c = None; }
         r
     }
     pub fn list(&self, inner: &str, show_hidden: bool) -> Result<Vec<Entry>, String> {
@@ -321,7 +320,13 @@ pub fn parse_url(location: &str) -> Result<(RemoteSpec, String), String> {
     let (auth, hostport) = match auth_host.rfind('@') { Some(i) => (Some(&auth_host[..i]), &auth_host[i + 1..]), None => (None, auth_host) };
     let (user, password) = match auth { Some(a) => match a.split_once(':') { Some((u, p)) => (percent_decode(u), percent_decode(p)), None => (percent_decode(a), String::new()) }, None => (String::new(), String::new()) };
     let def = if kind == Kind::Sftp { 22 } else { 21 };
-    let (host, port) = match hostport.rsplit_once(':') { Some((h, p)) if !h.ends_with(']') || true => match p.parse() { Ok(p) => (h.trim_matches(['[', ']']).to_string(), p), Err(_) => (hostport.to_string(), def) }, _ => (hostport.to_string(), def) };
+    let (host, port) = if let Some(r) = hostport.strip_prefix('[') {
+        // IPv6 literal: [::1] or [::1]:2222
+        let (h, after) = r.split_once(']').ok_or("bad url")?;
+        (h.to_string(), after.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(def))
+    } else {
+        match hostport.rsplit_once(':') { Some((h, p)) => match p.parse() { Ok(p) => (h.to_string(), p), Err(_) => (hostport.to_string(), def) }, None => (hostport.to_string(), def) }
+    };
     let user = if !user.is_empty() { user } else if kind == Kind::Sftp { std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default() } else { "anonymous".into() };
     let mut inner = crate::util::normpath(&percent_decode(path)).replace('\\', "/");
     if !inner.starts_with('/') { inner = format!("/{inner}"); }
@@ -337,4 +342,32 @@ pub fn resolve(location: &str) -> Result<(Rc<RemoteFs>, String), String> {
     fs.with(|_| Ok(()))?;
     CONNS.with(|c| c.borrow_mut().push(fs.clone()));
     Ok((fs, inner))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn percent_roundtrip() {
+        for x in ["plain", "a b/c", "p@ss:w%rd", "ümlaut"] { assert_eq!(percent_decode(&percent_encode(x, false)), x); }
+        assert!(!percent_encode("a@b:c", false).contains(['@', ':']));
+    }
+    #[test]
+    fn urls() {
+        let (s, p) = parse_url("sftp://bob:p%40ss@example.com:2222/home/bob").unwrap();
+        assert!(s.kind == Kind::Sftp);
+        assert_eq!((s.user.as_str(), s.password.as_str(), s.host.as_str(), s.port, p.as_str()), ("bob", "p@ss", "example.com", 2222, "/home/bob"));
+        let (s, p) = parse_url("ftp://example.com").unwrap();
+        assert_eq!((s.user.as_str(), s.port, p.as_str()), ("anonymous", 21, "/"));
+        let (s, _) = parse_url("ftps://u@host/x").unwrap();
+        assert!(s.kind == Kind::Ftps);
+        let (s, _) = parse_url("sftp://u@[::1]/").unwrap();
+        assert_eq!((s.host.as_str(), s.port), ("::1", 22));
+        let (s, _) = parse_url("sftp://u@[fe80::1]:2200/").unwrap();
+        assert_eq!((s.host.as_str(), s.port), ("fe80::1", 2200));
+        let (_, p) = parse_url("sftp://u@h/a/../b/./c").unwrap();
+        assert_eq!(p, "/b/c");
+        assert!(parse_url("http://x").is_err());
+        assert!(parse_url("nope").is_err());
+    }
 }

@@ -133,13 +133,13 @@ impl Settings {
                     let t = ui.theme().clone(); let s = [&d[r].letter, &d[r].path, &d[r].label][c];
                     ui.text_in(cr.shrink2(4.0, 0.0), s, FontId::Sans, ui.font_size(), if sel { t.highlighted_text } else { t.text }, 0.0);
                 });
-                if resp.cursor_moved || resp.clicked.is_some() { if let Some(x) = drives.get(self.drv_st.cursor) { self.drv_letter = x.letter.clone(); } }
+                if (resp.cursor_moved || resp.clicked.is_some()) && let Some(x) = drives.get(self.drv_st.cursor) { self.drv_letter = x.letter.clone(); }
                 ui.rect = er;
                 let r = row(ui, &tr("Letter"), 80.0);
                 let (ed, bt) = r.cut_left(60.0);
                 ui.text_edit(Id::new("set-drv-l"), ed, &mut self.drv_letter);
-                if ui.button(Rect::new(bt.x + 8.0, bt.y, 100.0, bt.h), &tr("Apply")).clicked {
-                    if let Some(x) = drives.get(self.drv_st.cursor) {
+                if ui.button(Rect::new(bt.x + 8.0, bt.y, 100.0, bt.h), &tr("Apply")).clicked
+                    && let Some(x) = drives.get(self.drv_st.cursor) {
                         let l = self.drv_letter.trim().to_lowercase();
                         if l.len() == 1 && l.chars().all(|c| c.is_ascii_lowercase()) {
                             let mut m = config::get("drive_letters").as_object().cloned().unwrap_or_default();
@@ -148,7 +148,6 @@ impl Settings {
                             config::set("drive_letters", serde_json::Value::Object(m));
                         }
                     }
-                }
             }
             8 => self.draw_buttons_tab(ui),
             _ => self.draw_hotkeys_tab(ui),
@@ -171,7 +170,7 @@ impl Settings {
         let (side, list) = list_area.cut_right(150.0);
         let labels: Vec<String> = self.buttons.iter().map(|(c, _, t)| if c == "-" { tr("--- Separator ---") } else { crate::trf!("%s – %s", c, if t.is_empty() { crate::commands::label(c).map(tr).unwrap_or_default() } else { tr(t) }) }).collect();
         let resp = ui.list_box(Id::new("set-btns"), list, &labels, &mut self.btn_st, true);
-        if resp.cursor_moved || resp.clicked.is_some() { if let Some(b) = self.buttons.get(self.btn_st.cursor) { self.btn_cmd = b.0.clone(); self.btn_tip = b.2.clone(); } }
+        if (resp.cursor_moved || resp.clicked.is_some()) && let Some(b) = self.buttons.get(self.btn_st.cursor) { self.btn_cmd = b.0.clone(); self.btn_tip = b.2.clone(); }
         let mut sr = side.shrink2(8.0, 0.0);
         let mut sb = |ui: &mut Ui, t: &str| { let (b, r) = sr.cut_top(rh + 6.0); sr = r.cut_top(4.0).1; ui.button(b, &tr(t)).clicked };
         let c = self.btn_st.cursor;

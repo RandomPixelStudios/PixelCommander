@@ -76,7 +76,7 @@ impl PixelApp {
         if util::is_executable_file(path) {
             let p = path.to_string();
             self.dialogs.push(Dialog::confirm(&tr("Run"), &trf!("Run program?\n%s", path), false, move |_app, _ui| {
-                let _ = util::spawn_detached(&[p.clone()], Some(&util::parent_dir(&p)));
+                let _ = util::spawn_detached(std::slice::from_ref(&p), Some(&util::parent_dir(&p)));
             }));
             return;
         }
@@ -522,8 +522,8 @@ impl PixelApp {
             _ => {}
         }
         let sources: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-        if let Some(n) = &new_name {
-            if sources.len() == 1 && util::parent_dir(&sources[0]) == dest {
+        if let Some(n) = &new_name
+            && sources.len() == 1 && util::parent_dir(&sources[0]) == dest {
                 if mv {
                     let to = util::join(&dest, n);
                     let from = sources[0].clone();
@@ -538,7 +538,6 @@ impl PixelApp {
                 }
                 if *n == util::basename(&sources[0]) { self.message(&tr("Copy"), &tr("A file cannot be copied onto itself.")); return; }
             }
-        }
         self.ap_mut().marked.clear();
         let mask = (!mask.trim().is_empty()).then_some(mask);
         self.start_op(if mv { "Move" } else { "Copy" }, Op::Copy { sources, dest, new_name, mask, mv });

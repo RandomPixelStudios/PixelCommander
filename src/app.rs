@@ -41,7 +41,7 @@ impl PixelApp {
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
             clipboard_cut: None, drag: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
             update_manual: false, theme_applied: String::new() };
-        if let Some(s) = config::get("splitter").as_f64() { if s > 0.05 && s < 0.95 { app.splitter = s as f32; } }
+        if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
             let key = app.sides[s].key;
             let st = config::get(key);
@@ -277,9 +277,8 @@ impl PixelApp {
         } else { self.sides[s].cur_mut().draw(ui, r, active, list_focus, None) };
         if active { let _ = t; }
         // drop target for internal drag
-        if let Some((from, _)) = &self.drag {
-            if *from != s && ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) { ui.stroke_rounded(r.shrink(1.0), ui.theme().highlight, 2.0, 3.0); }
-        }
+        if let Some((from, _)) = &self.drag
+            && *from != s && ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) { ui.stroke_rounded(r.shrink(1.0), ui.theme().highlight, 2.0, 3.0); }
         for e in evs { self.panel_event(ui, s, e); }
         // dropped files from other programs
         if ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) {
@@ -373,7 +372,7 @@ impl PixelApp {
         ui.popup_menu(Id::new(("hist-menu", s)), |m| {
             for (i, h) in hist.iter().enumerate().rev() { if m.item_ex(h, "", true, Some(i == pos)) { jump = Some(i); } }
         });
-        if let Some(i) = jump { if let Err(e) = self.sides[s].cur_mut().hist_jump(i) { self.error(&e); } }
+        if let Some(i) = jump && let Err(e) = self.sides[s].cur_mut().hist_jump(i) { self.error(&e); }
     }
 
     /// Locked tabs open a new tab when the folder changes (TC).
@@ -452,7 +451,7 @@ impl PixelApp {
                         self.active = from;
                         let names: std::collections::HashSet<String> = ents.iter().map(|e| e.name.clone()).collect();
                         let p = self.sides[from].cur_mut();
-                        if p.marked.is_empty() { if let Some(r) = p.entries.iter().position(|e| names.contains(&e.name)) { p.select_row(r); } }
+                        if p.marked.is_empty() && let Some(r) = p.entries.iter().position(|e| names.contains(&e.name)) { p.select_row(r); }
                         self.run_cmd(ui, if mv { "cm_RenMov" } else { "cm_Copy" });
                     }
                 }
@@ -465,14 +464,13 @@ impl PixelApp {
             for (cmd, _, _, _) in COMMANDS {
                 let sc = commands::shortcut(cmd);
                 if sc.is_empty() { continue; }
-                if let Some(s) = Shortcut::parse(&sc) {
-                    if s.key == k && s.mods == m {
+                if let Some(s) = Shortcut::parse(&sc)
+                    && s.key == k && s.mods == m {
                         // keys that the list needs only count when the list has focus
                         let list_only = m == Mods::NONE && matches!(k, Key::Delete | Key::F(2)) || (m.ctrl && matches!(k, Key::Left | Key::Right | Key::Up | Key::Enter | Key::Char('c') | Key::Char('x') | Key::Char('v') | Key::Char('a')));
                         if list_only && !list_focused { continue; }
                         hit = Some(*cmd); break;
                     }
-                }
             }
             if let Some(c) = hit { ui.consume_key(i); self.run_cmd(ui, c); return; }
         }
@@ -495,7 +493,7 @@ impl PixelApp {
         if ui.key(Key::Enter, shift) {
             if !self.cmdline.trim().is_empty() { self.run_cmdline(ui, true); return; }
             let e = self.ap().current().cloned();
-            if let Some(e) = e { if !e.is_dir && matches!(self.ap().fs, Fs::Local) { util::open_terminal(&self.ap().cwd(), Some(&util::shell_quote(&e.path)), true); } }
+            if let Some(e) = e && !e.is_dir && matches!(self.ap().fs, Fs::Local) { util::open_terminal(&self.ap().cwd(), Some(&util::shell_quote(&e.path)), true); }
             return;
         }
         if ui.key(Key::Backspace, none) { if !self.cmdline.is_empty() { self.cmdline.pop(); } else { nav!(self.ap_mut().go_up()); } return; }
@@ -508,13 +506,12 @@ impl PixelApp {
         if ui.key(Key::Insert, none) { let p = self.ap_mut(); let r = p.table.cursor; p.toggle_mark(r, None); p.select_row(r + 1); return; }
         if self.cmdline.is_empty() && ui.key(Key::Space, none) {
             let p = self.ap_mut();
-            if let Some(e) = p.current().cloned() {
-                if !e.is_up() {
+            if let Some(e) = p.current().cloned()
+                && !e.is_up() {
                     if e.is_dir && e.dir_size.is_none() && (p.fs.is_local() || matches!(p.fs, Fs::Remote(_))) { p.calc_dir_sizes(vec![e.name.clone()]); }
                     let r = p.table.cursor; p.toggle_mark(r, None);
                     if config::b("space_moves_down") { p.select_row(r + 1); }
                 }
-            }
             return;
         }
         // Shift+cursor marks

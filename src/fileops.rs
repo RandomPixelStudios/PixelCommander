@@ -1,6 +1,6 @@
 //! File operations on a worker thread. The UI polls `Job::state()` and answers questions (overwrite, error)
 //! through `Job::answer()`; the worker blocks until the answer arrives.
-use crate::{archive, remote::{Conn, RemoteSpec}, util::{self, Mask}};
+use crate::{archive, remote::RemoteSpec, util::{self, Mask}};
 use pixelui::Waker;
 use std::{fs, io::{Read, Write}, path::Path, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex}, time::Instant};
 
@@ -45,13 +45,13 @@ impl Job {
                 Err(e) if e == "Cancelled" => (false, "Cancelled".into()),
                 Err(e) => (false, format!("Error: {e}")),
             };
-            w.state.lock().unwrap().done = Some(res);
+            w.state.lock().unwrap_or_else(|e| e.into_inner()).done = Some(res);
             w.waker.wake();
         });
         Job { title: title.to_string(), state, cancel, paused, tx }
     }
-    pub fn state(&self) -> State { self.state.lock().unwrap().clone() }
-    pub fn answer(&self, a: Answer) { self.state.lock().unwrap().ask = None; let _ = self.tx.send(a); }
+    pub fn state(&self) -> State { self.state.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    pub fn answer(&self, a: Answer) { self.state.lock().unwrap_or_else(|e| e.into_inner()).ask = None; let _ = self.tx.send(a); }
     pub fn cancel(&self) { self.cancel.store(true, Ordering::SeqCst); self.paused.store(false, Ordering::SeqCst); let _ = self.tx.send(Answer::Cancel); }
     pub fn toggle_pause(&self) { let p = !self.paused.load(Ordering::SeqCst); self.paused.store(p, Ordering::SeqCst); }
     pub fn is_paused(&self) -> bool { self.paused.load(Ordering::SeqCst) }
@@ -97,6 +97,10 @@ pub fn copy_tree_simple(s: &str, d: &str) -> R {
             copy_tree_simple(&e.path().to_string_lossy(), &util::join(d, &e.file_name().to_string_lossy()))?;
         }
         Ok(())
+    } else if is_link(s) {
+        // recreate the link itself instead of copying whatever it points to
+        #[cfg(unix)] { let t = fs::read_link(s).map_err(|e| e.to_string())?; std::os::unix::fs::symlink(t, d).map_err(|e| e.to_string()) }
+        #[cfg(not(unix))] { fs::copy(s, d).map(|_| ()).map_err(|e| e.to_string()) }
     } else { fs::copy(s, d).map(|_| ()).map_err(|e| e.to_string()) }
 }
 
@@ -109,16 +113,16 @@ impl Worker {
         if force || self.last_emit.elapsed().as_millis() > 50 {
             self.last_emit = Instant::now();
             let tp = if self.total > 0 { (self.done_bytes * 100 / self.total).min(100) as u32 } else { 0 };
-            { let mut s = self.state.lock().unwrap(); s.line = line.into(); s.name = name.into(); s.fpct = fpct; s.tpct = tp; }
+            { let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner()); s.line = line.into(); s.name = name.into(); s.fpct = fpct; s.tpct = tp; }
             self.waker.wake();
         }
     }
     fn request(&mut self, a: Ask) -> Answer {
         while self.rx.try_recv().is_ok() {}
-        self.state.lock().unwrap().ask = Some(a);
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).ask = Some(a);
         self.waker.wake();
         let r = self.rx.recv().unwrap_or(Answer::Cancel);
-        self.state.lock().unwrap().ask = None;
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).ask = None;
         r
     }
     /// Ok(true) = retry, Ok(false) = skip.
@@ -182,13 +186,13 @@ impl Worker {
                     let rel = Path::new(&p).strip_prefix(&src).unwrap().to_string_lossy().into_owned();
                     let t = util::join(&dst, &rel);
                     if l { items.push((p, t, 2)); } else if d { items.push((p, t, 0)); } else {
-                        if let Some(m) = mask { if !m.matches(&util::basename(&p), false) { continue; } }
+                        if let Some(m) = mask && !m.matches(&util::basename(&p), false) { continue; }
                         self.total += fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
                         items.push((p, t, 1));
                     }
                 }
             } else if is_link(&src) { items.push((src, dst, 2)); } else {
-                if let Some(m) = mask { if !m.matches(&util::basename(&src), false) { continue; } }
+                if let Some(m) = mask && !m.matches(&util::basename(&src), false) { continue; }
                 self.total += fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
                 items.push((src, dst, 1));
             }
@@ -198,7 +202,7 @@ impl Worker {
     fn copy_file(&mut self, src: &str, dst: &str, line: &str) -> R<bool> {
         let mut dst = dst.to_string();
         if lexists(&dst) {
-            if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(&dst)) { if a == b { return Err(format!("Source and target are identical: {src}")); } }
+            if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(&dst)) && a == b { return Err(format!("Source and target are identical: {src}")); }
             match self.resolve_conflict(src, &dst, None)? { Some(d) => dst = d, None => { self.done_bytes += fs::metadata(src).map(|m| m.len()).unwrap_or(0); return Ok(false); } }
         }
         let size = fs::metadata(src).map_err(|e| e.to_string())?.len();

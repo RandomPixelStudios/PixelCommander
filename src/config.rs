@@ -95,9 +95,8 @@ impl Config {
         } else {
             // renamed from SpeedCommander: take over the old settings once
             let old = config_dir().parent().map(|p| p.join("speedcommander").join("config.json"));
-            if let Some(Ok(s)) = old.map(std::fs::read_to_string) {
-                if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&s) { for (k, v) in m { data.insert(k, v); } }
-            }
+            if let Some(Ok(s)) = old.map(std::fs::read_to_string)
+                && let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&s) { for (k, v) in m { data.insert(k, v); } }
         }
         let mut c = Config { data };
         if !c.b("qs_alt_only") { c.set("quicksearch_mode", "alt"); c.set("qs_alt_only", true); }
@@ -125,9 +124,8 @@ impl Config {
         let dir = config_dir();
         let _ = std::fs::create_dir_all(&dir);
         let tmp = dir.join("config.json.tmp");
-        if let Ok(s) = serde_json::to_string_pretty(&Value::Object(self.data.clone())) {
-            if std::fs::write(&tmp, s).is_ok() { let _ = std::fs::rename(&tmp, config_file()); }
-        }
+        if let Ok(s) = serde_json::to_string_pretty(&Value::Object(self.data.clone()))
+            && std::fs::write(&tmp, s).is_ok() { let _ = std::fs::rename(&tmp, config_file()); }
     }
     pub fn push_history(&mut self, k: &str, v: &str, limit: usize) {
         if v.is_empty() { return; }

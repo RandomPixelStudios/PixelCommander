@@ -105,7 +105,7 @@ impl Dialog {
         Self::new(&tr("Network connection"), 560.0, 400.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None })
     }
     pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
-    pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::new(crate::settings::Wizard::default()))) }
+    pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
     pub fn keyboard() -> Self { Self::new(&tr("Keyboard shortcuts"), 640.0, 560.0, Kind::Keyboard { st: TableState::default() }) }
     pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 300.0, Kind::About) }
     pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 460.0, 160.0, Kind::Update { ver: ver.into(), url: url.into() }) }
@@ -230,7 +230,7 @@ pub fn apps_for(path: &str) -> Vec<(String, String)> {
             let Ok(text) = std::fs::read_to_string(&f) else { continue };
             let mut info = std::collections::HashMap::new();
             let mut sect = String::new();
-            for line in text.lines() { let l = line.trim(); if l.starts_with('[') { sect = l.into(); continue; } if sect == "[Desktop Entry]" { if let Some((k, v)) = l.split_once('=') { info.entry(k.to_string()).or_insert(v.to_string()); } } }
+            for line in text.lines() { let l = line.trim(); if l.starts_with('[') { sect = l.into(); continue; } if sect == "[Desktop Entry]" && let Some((k, v)) = l.split_once('=') { info.entry(k.to_string()).or_insert(v.to_string()); } }
             if info.get("NoDisplay").map(|s| s == "true").unwrap_or(false) || info.get("Type").map(|s| s.as_str()) != Some("Application") || !info.contains_key("Exec") { continue; }
             let name = info.get(&format!("Name[{lang}]")).or(info.get("Name")).cloned().unwrap_or(fname);
             let item = (name, info["Exec"].clone());
@@ -259,7 +259,7 @@ impl PixelApp {
         let items: Vec<(String, String)> = config::get("hotlist").as_array().map(|a| a.iter().filter_map(|x| { let v = x.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string())) }).collect()).unwrap_or_default();
         let mut go = None; let mut add = false; let mut cfg = false;
         ui.popup_menu(Id::new("hotlist-menu"), |m| {
-            for (i, (n, p)) in items.iter().enumerate() { let key = if i < 9 { format!("{}", i + 1) } else { String::new() }; if m.item(&format!("{n}"), &key) { go = Some(p.clone()); } }
+            for (i, (n, p)) in items.iter().enumerate() { let key = if i < 9 { format!("{}", i + 1) } else { String::new() }; if m.item(&n.to_string(), &key) { go = Some(p.clone()); } }
             if !items.is_empty() { m.separator(); }
             if m.item(&tr("Add current folder"), "") { add = true; }
             if m.item(&tr("Configure hotlist…"), "") { cfg = true; }
@@ -448,7 +448,7 @@ impl PixelApp {
                         for p in &paths {
                             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let is_dir = std::path::Path::new(p).is_dir(); let mm = if is_dir && !*recursive || !is_dir { m } else { m | ((m & 0o444) >> 2) }; if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
                             #[cfg(windows)] { if let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
-                            if let Some(t) = mt { if let Err(e) = filetime::set_file_mtime(p, filetime::FileTime::from_unix_time(t, 0)) { errs.push(format!("{p}: {e}")); } }
+                            if let Some(t) = mt && let Err(e) = filetime::set_file_mtime(p, filetime::FileTime::from_unix_time(t, 0)) { errs.push(format!("{p}: {e}")); }
                         }
                         *after = Some(Box::new(move |app, _| { if !errs.is_empty() { app.error(&errs.join("\n")); } app.refresh_all(); }));
                         false
@@ -479,7 +479,7 @@ impl PixelApp {
                         rows.push((tr("Inode / links:"), format!("{} / {}", m.ino(), m.nlink())));
                     }
                 }
-                if *local { if let Some((free, total)) = util::disk_free(&e.path) { rows.push((tr("Disk:"), crate::trf!("%s of %s free", util::human_size(free), util::human_size(total)))); } }
+                if *local && let Some((free, total)) = util::disk_free(&e.path) { rows.push((tr("Disk:"), crate::trf!("%s of %s free", util::human_size(free), util::human_size(total)))); }
                 for (k, v) in rows { let r = row(ui, &k, 130.0); ui.label(r, &elide(FontId::Sans, ui.font_size(), &v, r.w)); }
                 buttons(ui, &["Close"]).is_none()
             }
@@ -622,7 +622,7 @@ impl PixelApp {
                 let (side, list) = ui.rect.cut_right(120.0);
                 let labels: Vec<String> = items.iter().map(|(n, p)| format!("{n}  —  {p}")).collect();
                 let resp = ui.list_box(Id::new("hot-list"), list, &labels, st, true);
-                if resp.cursor_moved || resp.clicked.is_some() { if let Some((n, p)) = items.get(st.cursor) { *name = n.clone(); *path = p.clone(); } }
+                if (resp.cursor_moved || resp.clicked.is_some()) && let Some((n, p)) = items.get(st.cursor) { *name = n.clone(); *path = p.clone(); }
                 let mut sr = side.shrink2(6.0, 0.0);
                 let mut sb = |ui: &mut Ui, t: &str| { let (b, r) = sr.cut_top(ui.row_height() + 6.0); sr = r.cut_top(4.0).1; ui.button(b, &tr(t)).clicked };
                 if sb(ui, "Add") { items.push((name.clone(), path.clone())); st.cursor = items.len() - 1; }
@@ -666,9 +666,8 @@ impl PixelApp {
                 let r = ui.take_top(ui.row_height()); ui.label(r, &tr("Recent connections:"));
                 let (lb, rest) = ui.rect.cut_top(120.0); ui.rect = rest;
                 let lresp = ui.list_box(Id::new("net-hist"), lb, &hist, st, false);
-                if lresp.clicked.is_some() || lresp.double_clicked.is_some() {
-                    if let Some(u) = hist.get(st.cursor) { if let Ok((s, inner)) = remote::parse_url(u) { *proto = match s.kind { remote::Kind::Sftp => 0, remote::Kind::Ftp => 1, remote::Kind::Ftps => 2 }; *host = s.host; *port = s.port.to_string(); *user = s.user; *path = inner; } }
-                }
+                if (lresp.clicked.is_some() || lresp.double_clicked.is_some())
+                    && let Some(u) = hist.get(st.cursor) && let Ok((s, inner)) = remote::parse_url(u) { *proto = match s.kind { remote::Kind::Sftp => 0, remote::Kind::Ftp => 1, remote::Kind::Ftps => 2 }; *host = s.host; *port = s.port.to_string(); *user = s.user; *path = inner; }
                 let b = buttons(ui, &["Connect", "Cancel"]);
                 if b == Some(0) || pw.submitted || lresp.double_clicked.is_some() {
                     if host.trim().is_empty() { return true; }
@@ -707,7 +706,7 @@ impl PixelApp {
                 buttons(ui, &["Close"]).is_none()
             }
             Kind::About => {
-                if let Some((w, h, rgba)) = crate::icons::app_icon() { if let Some(img) = Image::from_rgba(w, h, &rgba) { let r = ui.take_top(72.0); ui.image(r.centered(64.0, 64.0), &img); } }
+                if let Some((w, h, rgba)) = crate::icons::app_icon() && let Some(img) = Image::from_rgba(w, h, &rgba) { let r = ui.take_top(72.0); ui.image(r.centered(64.0, 64.0), &img); }
                 let r = ui.take_top(28.0); ui.text_in(r, &format!("PixelCommander {}", env!("CARGO_PKG_VERSION")), FontId::Bold, ui.font_size() + 5.0, fg, 0.5);
                 let r = ui.take_top(60.0); ui.text_in(r, &tr("Two-panel file manager in the style of Total Commander.\nWritten in Rust with pixelui."), FontId::Sans, ui.font_size(), fg, 0.5);
                 let r = ui.take_top(24.0); if ui.link(r.centered(ui.text_width(crate::updater::GITHUB_URL) + 4.0, 22.0), crate::updater::GITHUB_URL) { util::open_default(crate::updater::GITHUB_URL); }

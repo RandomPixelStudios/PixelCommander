@@ -15,7 +15,7 @@ pub fn render_svg(svg: &str, size: u32) -> Option<Image> {
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(sc, sc), &mut pm.as_mut());
     // tiny-skia stores premultiplied RGBA; Image::from_rgba expects straight alpha
     let mut rgba = pm.take();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 { for c in &mut px[..3] { *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8; } }
     }
@@ -71,9 +71,8 @@ pub fn drive(kind: &str, size: u32) -> Option<Image> {
 pub fn for_name(name: &str, is_dir: bool, size: u32) -> Option<Image> {
     if is_dir { return folder(size); }
     let ext = crate::util::split_ext(name, false).1.to_lowercase();
-    if !ext.is_empty() {
-        if let Some(i) = cached(&format!("ext:{ext}"), size, || d::EXT.iter().find(|x| x.0 == ext).map(|x| x.1)) { return Some(i); }
-    }
+    if !ext.is_empty()
+        && let Some(i) = cached(&format!("ext:{ext}"), size, || d::EXT.iter().find(|x| x.0 == ext).map(|x| x.1)) { return Some(i); }
     generic_file(size)
 }
 
@@ -100,11 +99,11 @@ pub fn load_image(path: &str, max: Option<u32>) -> Result<Image, String> {
         let mut pm = resvg::tiny_skia::Pixmap::new(w, h).ok_or("size")?;
         resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(sc, sc), &mut pm.as_mut());
         let mut rgba = pm.take();
-        for px in rgba.chunks_exact_mut(4) { let a = px[3] as u32; if a > 0 && a < 255 { for c in &mut px[..3] { *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8; } } }
+        for px in rgba.as_chunks_mut::<4>().0 { let a = px[3] as u32; if a > 0 && a < 255 { for c in &mut px[..3] { *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8; } } }
         return Image::from_rgba(w, h, &rgba).ok_or_else(|| "image".into());
     }
     let mut img = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())?;
-    if let Some(m) = max { if img.width() > m || img.height() > m { img = img.thumbnail(m, m); } }
+    if let Some(m) = max && (img.width() > m || img.height() > m) { img = img.thumbnail(m, m); }
     let rgba = img.to_rgba8();
     Image::from_rgba(rgba.width(), rgba.height(), rgba.as_raw()).ok_or_else(|| "image".into())
 }

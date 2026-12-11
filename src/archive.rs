@@ -191,6 +191,7 @@ impl ArchiveFs {
             if !base.is_empty() { r = r.get(base.len() + 1..).unwrap_or("").to_string(); }
             let out = util::normpath(&util::join(dest, &r));
             if !(out == dest_n || out.starts_with(&format!("{}{}", dest_n, util::sep()))) { return Err(format!("Unsafe path in archive: {name}")); }
+            if through_symlink(&dest_n, &out) { return Err(format!("Unsafe path in archive (symbolic link): {name}")); }
             Ok(out)
         };
         let copy = |src: &mut dyn Read, out: &str, progress: &mut dyn FnMut(Option<&str>, u64) -> Result<(), String>| -> Result<(), String> {
@@ -282,6 +283,22 @@ impl ArchiveFs {
     }
 }
 
+/// True if any existing part of `out` below `root` (including `out` itself) is a symbolic link.
+/// Writing there would follow the link and could leave the extraction folder.
+fn through_symlink(root: &str, out: &str) -> bool {
+    let Ok(rel) = Path::new(out).strip_prefix(root) else { return true };
+    let mut p = std::path::PathBuf::from(root);
+    for c in rel.components() {
+        p.push(c);
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn is_writable(dir: &str) -> bool { let t = util::join(dir, ".pc-write-test"); let ok = File::create(&t).is_ok(); let _ = std::fs::remove_file(&t); ok }
 
 pub fn tempdir_in(dir: Option<&str>) -> Result<String, String> {
@@ -296,7 +313,8 @@ pub fn tempdir_in(dir: Option<&str>) -> Result<String, String> {
 /// Move s to d; folders are merged into existing folders.
 pub fn move_merge(s: &str, d: &str) -> Result<(), String> {
     let sp = Path::new(s);
-    if sp.is_dir() && Path::new(d).is_dir() {
+    let real_dir = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false);
+    if real_dir(sp) && real_dir(Path::new(d)) {
         for e in std::fs::read_dir(sp).map_err(|e| e.to_string())?.flatten() {
             move_merge(&e.path().to_string_lossy(), &util::join(d, &e.file_name().to_string_lossy()))?;
         }
@@ -305,7 +323,7 @@ pub fn move_merge(s: &str, d: &str) -> Result<(), String> {
     }
     if let Ok(m) = std::fs::symlink_metadata(d) { if m.is_dir() { std::fs::remove_dir_all(d).map_err(|e| e.to_string())?; } else { std::fs::remove_file(d).map_err(|e| e.to_string())?; } }
     if let Some(p) = Path::new(d).parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
-    if std::fs::rename(s, d).is_err() { crate::fileops::copy_tree_simple(s, d)?; let _ = if sp.is_dir() { std::fs::remove_dir_all(s) } else { std::fs::remove_file(s) }; }
+    if std::fs::rename(s, d).is_err() { crate::fileops::copy_tree_simple(s, d)?; let _ = if real_dir(sp) { std::fs::remove_dir_all(s) } else { std::fs::remove_file(s) }; }
     Ok(())
 }
 
@@ -357,5 +375,83 @@ pub fn test(path: &str) -> String {
             Some(Ok(o)) if o.status.success() => format!("{name}: OK"), _ => format!("{name}: FAILED"),
         },
         _ => format!("{name}: cannot be tested"),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> String { let d = tempdir_in(None).unwrap(); util::join(&d, tag) }
+
+    fn tar_with(path: &str, build: impl FnOnce(&mut tar::Builder<File>)) {
+        let mut b = tar::Builder::new(File::create(path).unwrap());
+        build(&mut b);
+        b.finish().unwrap();
+    }
+
+    fn file_entry(b: &mut tar::Builder<File>, name: &str, data: &[u8]) {
+        let mut h = tar::Header::new_gnu(); h.set_size(data.len() as u64); h.set_mode(0o644); h.set_entry_type(tar::EntryType::Regular);
+        b.append_data(&mut h, name, data).unwrap();
+    }
+
+    fn extract_all(arc: &str, dest: &str) -> Result<(), String> {
+        let a = ArchiveFs::open(arc)?;
+        let all: Vec<String> = a.tree.get("").map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        std::fs::create_dir_all(dest).unwrap();
+        a.extract(&all, "", dest, &mut |_, _| Ok(()))
+    }
+
+    #[test]
+    fn plain_tar_extracts() {
+        let root = scratch("plain"); std::fs::create_dir_all(&root).unwrap();
+        let arc = util::join(&root, "a.tar");
+        tar_with(&arc, |b| { file_entry(b, "dir/hello.txt", b"hi"); });
+        let dest = util::join(&root, "out");
+        extract_all(&arc, &dest).unwrap();
+        assert_eq!(std::fs::read(util::join(&dest, "dir/hello.txt")).unwrap(), b"hi");
+    }
+
+    #[test]
+    fn tar_symlink_cannot_redirect_writes() {
+        let root = scratch("link"); std::fs::create_dir_all(&root).unwrap();
+        let outside = util::join(&root, "outside"); std::fs::create_dir_all(&outside).unwrap();
+        let arc = util::join(&root, "evil.tar");
+        tar_with(&arc, |b| {
+            let mut h = tar::Header::new_gnu(); h.set_entry_type(tar::EntryType::Symlink); h.set_size(0); h.set_mode(0o777);
+            b.append_link(&mut h, "x", &outside).unwrap();
+            file_entry(b, "x/pwned.txt", b"evil");
+        });
+        let dest = util::join(&root, "out");
+        let r = extract_all(&arc, &dest);
+        assert!(r.is_err(), "extraction through a symlink must fail");
+        assert!(!Path::new(&util::join(&outside, "pwned.txt")).exists());
+    }
+
+    #[test]
+    fn tar_dotdot_is_rejected() {
+        let root = scratch("dotdot"); std::fs::create_dir_all(&root).unwrap();
+        let arc = util::join(&root, "evil.tar");
+        // tar::Builder refuses "..", so write the header name by hand
+        tar_with(&arc, |b| {
+            let mut h = tar::Header::new_old(); h.set_size(4); h.set_mode(0o644); h.set_entry_type(tar::EntryType::Regular);
+            h.as_old_mut().name[..13].copy_from_slice(b"../escape.txt"); h.set_cksum();
+            b.append(&h, &b"evil"[..]).unwrap();
+        });
+        let dest = util::join(&root, "out");
+        let _ = extract_all(&arc, &dest);
+        assert!(!Path::new(&util::join(&root, "escape.txt")).exists());
+    }
+
+    #[test]
+    fn move_merge_does_not_follow_source_symlinks() {
+        let root = scratch("merge"); std::fs::create_dir_all(&root).unwrap();
+        let victim = util::join(&root, "victim"); std::fs::create_dir_all(&victim).unwrap();
+        std::fs::write(util::join(&victim, "keep.txt"), b"k").unwrap();
+        let src = util::join(&root, "src"); std::fs::create_dir_all(&src).unwrap();
+        std::os::unix::fs::symlink(&victim, util::join(&src, "x")).unwrap();
+        let dst = util::join(&root, "dst"); std::fs::create_dir_all(util::join(&dst, "x")).unwrap();
+        move_merge(&util::join(&src, "x"), &util::join(&dst, "x")).unwrap();
+        assert!(Path::new(&util::join(&victim, "keep.txt")).exists(), "files behind a symlink must not be moved");
     }
 }

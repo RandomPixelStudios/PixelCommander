@@ -7,7 +7,7 @@ use std::{cmp::Ordering, path::{Path, PathBuf}, process::{Command, Stdio}};
 pub fn group_thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
-    for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); } out.push(c); }
+    for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i).is_multiple_of(3) { out.push(','); } out.push(c); }
     out
 }
 
@@ -199,7 +199,7 @@ pub fn normpath(p: &str) -> String {
     let mut out = PathBuf::new();
     for c in Path::new(p).components() {
         match c {
-            std::path::Component::ParentDir => { if !out.pop() { out.push(".."); } }
+            std::path::Component::ParentDir => { if !out.pop() && !out.has_root() { out.push(".."); } }
             std::path::Component::CurDir => {}
             c => out.push(c.as_os_str()),
         }
@@ -365,13 +365,12 @@ pub fn expand_drive(loc: &str) -> String {
     let t = loc.trim();
     if cfg!(windows) { return loc.to_string(); }
     let b = t.as_bytes();
-    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/' || b[2] == b'\\') {
-        if let Some(base) = path_for_letter(&t[..1]) {
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'/' || b[2] == b'\\')
+        && let Some(base) = path_for_letter(&t[..1]) {
             let rest = t[2..].replace('\\', "/");
             let rest = rest.trim_matches('/');
             return if rest.is_empty() { base } else { join(&base, rest) };
         }
-    }
     loc.to_string()
 }
 
@@ -550,4 +549,16 @@ pub fn mime_for(path: &str) -> String {
         _ => "application/octet-stream",
     };
     m.to_string()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn normpath_cases() {
+        assert_eq!(normpath("/a/b/../c"), "/a/c");
+        assert_eq!(normpath("/a/./b/"), "/a/b");
+        assert_eq!(normpath("/a/../../b"), "/b");
+        assert_eq!(join("/a", "b"), "/a/b");
+    }
 }

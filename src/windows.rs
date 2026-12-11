@@ -139,10 +139,7 @@ impl Lister {
         let is_img = icons::is_image(path);
         self.mode = mode.unwrap_or(if is_img { 2 } else if util::is_text_file(path) || size == 0 { 0 } else { 1 });
         self.img = None;
-        match self.mode {
-            2 => { self.img = icons::load_image(path, None).ok(); if self.img.is_none() { self.mode = 1; } }
-            _ => {}
-        }
+        if self.mode == 2 { self.img = icons::load_image(path, None).ok(); if self.img.is_none() { self.mode = 1; } }
         let text = match self.mode {
             0 => { let (t, enc, crlf) = read_text(path, 64 << 20); self.info = format!("{} · {}{}", util::human_size(size), enc, if crlf { " · CRLF" } else { "" }); t }
             1 => { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(path).and_then(|f| f.take(8 << 20).read_to_end(&mut d)); self.info = format!("{} · Hex", util::human_size(size)); hexdump(&d) }
@@ -499,19 +496,19 @@ impl Search {
             if running { if let Some((_, s)) = &self.running { s.store(true, Ordering::Relaxed); } } else { self.start(ui); }
         }
         let cur = self.results.get(self.st.cursor).cloned();
-        if ui.button(c[1], &tr("Go to file")).clicked { if let Some(p) = &cur { actions.push(WinAction::GoTo(p.clone())); } }
-        if ui.button(c[2], &tr("View (F3)")).clicked { if let Some(p) = &cur { actions.push(WinAction::View(p.clone(), self.results.clone())); } }
-        if ui.button(c[3], &tr("Edit (F4)")).clicked { if let Some(p) = &cur { actions.push(WinAction::Edit(p.clone())); } }
+        if ui.button(c[1], &tr("Go to file")).clicked && let Some(p) = &cur { actions.push(WinAction::GoTo(p.clone())); }
+        if ui.button(c[2], &tr("View (F3)")).clicked && let Some(p) = &cur { actions.push(WinAction::View(p.clone(), self.results.clone())); }
+        if ui.button(c[3], &tr("Edit (F4)")).clicked && let Some(p) = &cur { actions.push(WinAction::Edit(p.clone())); }
         if ui.button(c[4], &tr("Feed to listbox")).clicked && !self.results.is_empty() { actions.push(WinAction::Feed(self.results.clone(), util::expand_user(&self.dir))); }
         ui.take_top(6.0);
         let status = ui.take_bottom(rh + 4.0);
         ui.label(status, &elide(FontId::Sans, ui.font_size(), &self.status, status.w));
         let resp = ui.list_box(Id::new(("s-res", self.id)), ui.rect, &self.results, &mut self.st, true);
-        if resp.double_clicked.is_some() || resp.activated.is_some() { if let Some(p) = self.results.get(self.st.cursor) { actions.push(WinAction::GoTo(p.clone())); } }
-        if ui.key(Key::F(3), Mods::NONE) { if let Some(p) = &cur { actions.push(WinAction::View(p.clone(), self.results.clone())); } }
-        if ui.key(Key::F(4), Mods::NONE) { if let Some(p) = &cur { actions.push(WinAction::Edit(p.clone())); } }
+        if (resp.double_clicked.is_some() || resp.activated.is_some()) && let Some(p) = self.results.get(self.st.cursor) { actions.push(WinAction::GoTo(p.clone())); }
+        if ui.key(Key::F(3), Mods::NONE) && let Some(p) = &cur { actions.push(WinAction::View(p.clone(), self.results.clone())); }
+        if ui.key(Key::F(4), Mods::NONE) && let Some(p) = &cur { actions.push(WinAction::Edit(p.clone())); }
         let close = close_key(ui);
-        if close { if let Some((_, s)) = &self.running { s.store(true, Ordering::Relaxed); } }
+        if close && let Some((_, s)) = &self.running { s.store(true, Ordering::Relaxed); }
         !close
     }
 }
@@ -718,7 +715,7 @@ impl Compare {
         ui.table(Id::new(("cmp", self.id)), ui.rect, &mut cols, rows.len(), &mut self.st, &opts, &mut |ui, r, c, cr, sel| {
             let (ia, ta, ib, tb, k) = &rows[r];
             let bg = match (k, c < 2) { (1, true) | (3, true) => Some(if dark { Color::rgb(90, 40, 40) } else { Color::rgb(255, 220, 220) }), (2, false) | (3, false) => Some(if dark { Color::rgb(35, 80, 45) } else { Color::rgb(215, 245, 215) }), (1, false) | (2, true) => Some(if dark { Color::rgb(50, 50, 50) } else { Color::rgb(238, 238, 238) }), _ => None };
-            if let Some(b) = bg { if !sel { ui.fill(cr, b); } }
+            if let Some(b) = bg && !sel { ui.fill(cr, b); }
             let t = ui.theme().clone();
             let fg = if sel { t.highlighted_text } else { t.text };
             let s = match c { 0 => ia.map(|i| (i + 1).to_string()).unwrap_or_default(), 1 => ta.replace('\t', "    "), 2 => ib.map(|i| (i + 1).to_string()).unwrap_or_default(), _ => tb.replace('\t', "    ") };
