@@ -17,9 +17,7 @@ pub fn set_language(code: &str) {
 }
 
 pub fn language() -> String {
-    TABLE.with(|t| {
-        if t.borrow().is_none() { drop(t); set_language(&crate::config::s("language")); }
-    });
+    if TABLE.with(|t| t.borrow().is_none()) { set_language(&crate::config::s("language")); }
     TABLE.with(|t| t.borrow().as_ref().map(|x| x.0.clone()).unwrap_or_else(|| "en".into()))
 }
 
@@ -51,4 +49,46 @@ pub fn fmt(template: &str, args: &[&dyn std::fmt::Display]) -> String {
 #[macro_export]
 macro_rules! trf {
     ($t:expr $(, $a:expr)* $(,)?) => { $crate::i18n::fmt(&$crate::i18n::tr($t), &[$(&$a as &dyn std::fmt::Display),*]) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// All string literals passed to the translation functions in the sources.
+    fn ui_strings() -> Vec<String> {
+        let re = regex::Regex::new(r#"(?:\btr|trf!)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().flatten() {
+            let src = std::fs::read_to_string(e.path()).unwrap();
+            for c in re.captures_iter(&src) {
+                let s: String = serde_json::from_str(&format!("\"{}\"", &c[1])).unwrap();
+                if s != "English text" { out.push(s); }
+            }
+        }
+        out.sort(); out.dedup(); out
+    }
+
+    fn placeholders(s: &str) -> Vec<char> { let mut v = Vec::new(); let mut it = s.chars().peekable(); while let Some(c) = it.next() { if c == '%' { if let Some(&n) = it.peek() { if n == 's' || n == 'd' { v.push(n); } if n == '%' || n == 's' || n == 'd' { it.next(); } } } } v }
+
+    #[test]
+    fn every_language_is_complete() {
+        let keys = ui_strings();
+        for (code, _, _) in LANGUAGES.iter().filter(|l| l.0 != "en") {
+            let t = load(code);
+            assert!(!t.is_empty(), "{code}.json does not parse");
+            let missing: Vec<_> = keys.iter().filter(|k| !t.contains_key(*k)).collect();
+            assert!(missing.is_empty(), "{code}.json is missing {} strings: {missing:?}", missing.len());
+        }
+    }
+
+    #[test]
+    fn placeholders_match() {
+        for (code, _, _) in LANGUAGES.iter().filter(|l| l.0 != "en") {
+            for (k, v) in load(code) { assert_eq!(placeholders(&k), placeholders(&v), "{code}.json: {k:?} → {v:?}"); }
+        }
+    }
+
+    #[test]
+    fn fmt_substitutes() { assert_eq!(fmt("%d of %s, 100%%", &[&3, &"x"]), "3 of x, 100%"); }
 }
