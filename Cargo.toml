@@ -1,6 +1,6 @@
 [package]
 name = "pixelcommander"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 description = "Two-panel file manager in the style of Total Commander"
 license = "MIT"
