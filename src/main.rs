@@ -23,6 +23,13 @@ mod windows;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
     if std::env::args().any(|a| a == "--version") { println!("PixelCommander {}", env!("CARGO_PKG_VERSION")); return; }
+    #[cfg(windows)]
+    {
+        // No "There is no disk in the drive" message boxes when a panel or the drive bar touches an empty drive.
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn SetErrorMode(mode: u32) -> u32; }
+        unsafe { SetErrorMode(0x0001 | 0x8000); } // SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX
+    }
     if std::env::args().any(|a| a == "--self-test") { std::process::exit(self_test()); }
     i18n::set_language(&config::s("language"));
     let (w, h) = (config::get("window_size").get(0).and_then(|v| v.as_f64()).unwrap_or(1150.0) as f32, config::get("window_size").get(1).and_then(|v| v.as_f64()).unwrap_or(740.0) as f32);

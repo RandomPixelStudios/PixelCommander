@@ -276,14 +276,31 @@ pub fn gvfs_dir() -> String {
     #[allow(unreachable_code)] String::new()
 }
 
+/// Drive letters with their GetDriveTypeW kind (2 removable, 3 fixed, 4 network, 5 optical).
+#[cfg(windows)]
+fn windows_drives() -> Vec<(char, u32)> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GetLogicalDrives() -> u32; fn GetDriveTypeW(root: *const u16) -> u32; }
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| {
+        let c = (b'A' + i) as char;
+        let root: Vec<u16> = format!("{c}:\\").encode_utf16().chain(std::iter::once(0)).collect();
+        (c, unsafe { GetDriveTypeW(root.as_ptr()) })
+    }).collect()
+}
+#[cfg(not(windows))]
+fn windows_drives() -> Vec<(char, u32)> { Vec::new() }
+
 /// (label, path, icon)
 pub fn list_drives() -> Vec<(String, String, &'static str)> {
     let home = home_str();
     if cfg!(windows) {
         let mut out = Vec::new();
-        for c in b'A'..=b'Z' {
-            let root = format!("{}:\\", c as char);
-            if Path::new(&root).exists() { out.push((format!("{}:", c as char), root, "drive-harddisk")); }
+        // GetLogicalDrives is a bitmask and touches no drive. Probing A:..Z: with exists() blocked for
+        // seconds on disconnected network drives and empty card readers, every 5 s on the UI thread.
+        for (letter, kind) in windows_drives() {
+            let icon = match kind { 2 => "drive-removable-media", 4 => "folder-remote", 5 => "media-optical", _ => "drive-harddisk" };
+            out.push((format!("{letter}:"), format!("{letter}:\\"), icon));
         }
         out.push(("~".into(), home, "user-home"));
         return out;

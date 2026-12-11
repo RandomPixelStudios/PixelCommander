@@ -29,3 +29,34 @@ jobs:
         run: cargo test
       - name: Clippy (correctness lints are errors)
         run: cargo clippy -- -D clippy::correctness
+
+  windows-smoke:
+    # Starts the real GUI on Windows and fails if it is slow to open or spawns any child process
+    # (every child of a GUI app is a potential console window popping up).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release
+      - name: Start the GUI and watch it
+        shell: pwsh
+        run: |
+          $p = Start-Process target/release/pixelcommander.exe -PassThru
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $children = @{}
+          $opened = $null
+          while ($sw.Elapsed.TotalSeconds -lt 20) {
+            Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { $children[$_.ProcessId] = $_.Name }
+            $p.Refresh()
+            if ($p.HasExited) { throw "PixelCommander exited with code $($p.ExitCode)" }
+            if (-not $opened -and $p.MainWindowHandle -ne 0) { $opened = $sw.Elapsed.TotalSeconds }
+            Start-Sleep -Milliseconds 100
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $opened) { throw "No window after 20 s" }
+          "Window open after {0:N1} s" -f $opened
+          if ($opened -gt 5) { throw "Startup too slow: $opened s" }
+          if ($children.Count) { $children.Values | ForEach-Object { "child process: $_" }; throw "$($children.Count) child process(es) started (console windows)" }
+          "No child processes - ok"
