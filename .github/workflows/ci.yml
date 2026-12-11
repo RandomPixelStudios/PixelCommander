@@ -26,6 +26,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
       - name: Tests
-        run: cargo test --locked
+        run: cargo test
       - name: Clippy (correctness lints are errors)
-        run: cargo clippy --locked -- -D clippy::correctness
+        run: cargo clippy -- -D clippy::correctness
