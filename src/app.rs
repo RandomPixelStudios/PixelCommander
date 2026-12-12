@@ -602,9 +602,10 @@ impl PixelApp {
                 }
             return;
         }
-        // Shift+cursor marks
+        // Shift+cursor / Ctrl+Shift+cursor marks
         for k in [Key::Up, Key::Down, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
-            if ui.key(k, shift) {
+            let cs = Mods { ctrl: true, shift: true, ..none };
+            if ui.key(k, shift) || ui.key(k, cs) {
                 let p = self.ap_mut();
                 let n = p.entries.len(); if n == 0 { return; }
                 let row = p.table.cursor;
