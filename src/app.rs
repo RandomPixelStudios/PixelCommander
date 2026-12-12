@@ -295,6 +295,10 @@ impl PixelApp {
             if let Some(i) = resp.clicked { if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab clicked {i}"); } self.sides[s].active = i; self.active = s; }
             if let Some(i) = resp.double_clicked.or(resp.middle_clicked).or(resp.close_clicked) { self.close_tab(s, i, false); }
             if let Some(i) = resp.hovered { self.tab_hover = Some((s, i)); }
+            if let Some((i, mx, _)) = resp.dropped_out {
+                let to = if mx < ui.window_rect().w * self.splitter { 0 } else { 1 };
+                if to != s { self.move_tab_to_side(s, i, to); }
+            }
             if let Some((from, to)) = resp.moved {
                 if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab moved {from} -> {to}"); }
                 let side = &mut self.sides[s];
@@ -379,6 +383,22 @@ impl PixelApp {
         if side.tabs[i].locked && !force { self.message(&tr("Close tab"), &tr("This tab is locked.")); return; }
         side.tabs.remove(i);
         if side.active >= side.tabs.len() || side.active > i { side.active = side.active.saturating_sub(1).min(side.tabs.len() - 1); }
+    }
+
+    /// Move tab `i` of side `from` to the other side (a copy if it is the only tab there).
+    pub fn move_tab_to_side(&mut self, from: usize, i: usize, to: usize) {
+        if self.sides[from].tabs.len() > 1 {
+            let p = self.sides[from].tabs.remove(i);
+            let side = &mut self.sides[from];
+            if side.active >= side.tabs.len() || side.active > i { side.active = side.active.saturating_sub(1).min(side.tabs.len() - 1); }
+            let t = &mut self.sides[to];
+            t.tabs.insert(t.active + 1, p);
+            t.active += 1;
+        } else {
+            let loc = self.sides[from].tabs[i].location();
+            if let Err(e) = self.add_tab(to, &loc, true) { self.error(&e); return; }
+        }
+        self.active = to;
     }
 
     pub fn add_tab(&mut self, s: usize, loc: &str, activate: bool) -> Result<(), String> {
