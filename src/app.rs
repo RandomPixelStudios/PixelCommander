@@ -24,6 +24,8 @@ pub struct PixelApp {
     pub win: Windows,
     pub clipboard_cut: Option<Vec<String>>,
     pub drag: Option<(usize, Vec<Entry>)>,
+    /// The current drag was handed to other programs.
+    pub ext_drag: bool,
     pub next_tab_id: u64,
     pub drives: Vec<util::Drive>,
     pub drives_at: std::time::Instant,
@@ -42,7 +44,7 @@ impl PixelApp {
     pub fn new(waker: Waker, args: &[String]) -> Self {
         let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
-            clipboard_cut: None, drag: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
+            clipboard_cut: None, drag: None, ext_drag: false, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
             update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
@@ -392,11 +394,7 @@ impl PixelApp {
             }
             PanelEvent::DragStart => {
                 let sel = self.sides[s].cur().selected(false);
-                if !sel.is_empty() {
-                    // also offer the files to other programs, in case the pointer leaves the window
-                    if self.sides[s].cur().fs.is_local() { ui.start_file_drag(sel.iter().map(|e| std::path::PathBuf::from(&e.path)).collect()); }
-                    self.drag = Some((s, sel));
-                }
+                if !sel.is_empty() { self.drag = Some((s, sel)); self.ext_drag = false; }
             }
             PanelEvent::PathEntered(p) => {
                 self.active = s;
@@ -501,7 +499,14 @@ impl PixelApp {
                         self.run_cmd(ui, if mv { "cm_RenMov" } else { "cm_Copy" });
                     }
                 }
-            } else { ui.set_cursor(Cursor::Move); }
+            } else {
+                ui.set_cursor(Cursor::Move);
+                // pointer left the window while dragging: hand the files to the desktop's drag & drop
+                if !self.ext_drag && ui.mouse().is_some_and(|(x, y)| !ui.window_rect().contains(x, y)) && self.sides[from].cur().fs.is_local() {
+                    self.ext_drag = true;
+                    ui.start_file_drag(ents.iter().map(|e| std::path::PathBuf::from(&e.path)).collect());
+                }
+            }
         }
         let list_focused = ui.focused_id() == Some(LIST_ID);
         // global shortcuts from the command table (user hotkeys override)
