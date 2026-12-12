@@ -38,7 +38,7 @@ impl PixelApp {
                 Win::Compare(c) => (c.id, format!("{} – {} ↔ {}", tr("Compare files"), util::basename(&c.a), util::basename(&c.b)), (1100.0, 720.0)),
                 Win::Sync(s) => (s.id, tr("Synchronize folders"), (1000.0, 680.0)),
             };
-            let mut spec = WindowSpec::new(title, size.0, size.1);
+            let mut spec = WindowSpec::new(title, size.0, size.1).app_id("pixelcommander");
             if let Some((iw, ih, rgba)) = &icon { spec = spec.icon(*iw, *ih, rgba.clone()); }
             let mut open = true;
             ui.window(key, spec, |ui| {

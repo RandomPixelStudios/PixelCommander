@@ -35,7 +35,7 @@ fn main() {
     if std::env::args().any(|a| a == "--self-test") { std::process::exit(self_test()); }
     i18n::set_language(&config::s("language"));
     let (w, h) = (config::get("window_size").get(0).and_then(|v| v.as_f64()).unwrap_or(1150.0) as f32, config::get("window_size").get(1).and_then(|v| v.as_f64()).unwrap_or(740.0) as f32);
-    let mut spec = pixelui::WindowSpec::new("PixelCommander", w, h).maximized(config::b("maximized"));
+    let mut spec = pixelui::WindowSpec::new("PixelCommander", w, h).app_id("pixelcommander").maximized(config::b("maximized"));
     if let Some((iw, ih, rgba)) = icons::app_icon() { spec = spec.icon(iw, ih, rgba); }
     let theme = match config::s("theme").as_str() { "dark" => pixelui::Theme::dark(), "light" => pixelui::Theme::light(), _ => pixelui::Theme::system() };
     let first_start = !config::b("setup_done") && !config::config_file().exists();
