@@ -390,7 +390,14 @@ impl PixelApp {
                 if let Some(r) = row { self.sides[s].cur_mut().select_row(r); }
                 ui.open_popup_at_mouse(Id::new("ctx-menu"));
             }
-            PanelEvent::DragStart => { let sel = self.sides[s].cur().selected(false); if !sel.is_empty() { self.drag = Some((s, sel)); } }
+            PanelEvent::DragStart => {
+                let sel = self.sides[s].cur().selected(false);
+                if !sel.is_empty() {
+                    // also offer the files to other programs, in case the pointer leaves the window
+                    if self.sides[s].cur().fs.is_local() { ui.start_file_drag(sel.iter().map(|e| std::path::PathBuf::from(&e.path)).collect()); }
+                    self.drag = Some((s, sel));
+                }
+            }
             PanelEvent::PathEntered(p) => {
                 self.active = s;
                 let p = p.trim().to_string();
@@ -481,7 +488,8 @@ impl PixelApp {
         if let Some((from, ents)) = self.drag.clone() {
             if !ui.input().down[0] {
                 self.drag = None;
-                if let Some((mx, _)) = ui.mouse() {
+                // released outside the window: that drop belongs to another program
+                if let Some((mx, my)) = ui.mouse() && ui.window_rect().contains(mx, my) {
                     let w = ui.window_rect().w;
                     let to = if mx < w * self.splitter { 0 } else { 1 };
                     if to != from {

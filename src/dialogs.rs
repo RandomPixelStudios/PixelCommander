@@ -107,7 +107,7 @@ impl Dialog {
     pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
     pub fn keyboard() -> Self { Self::new(&tr("Keyboard shortcuts"), 640.0, 560.0, Kind::Keyboard { st: TableState::default() }) }
-    pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 300.0, Kind::About) }
+    pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 320.0, Kind::About) }
     pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 520.0, 200.0, Kind::Update { ver: ver.into(), url: url.into(), never: false }) }
     pub fn confirm_exit() -> Self { Self::new(&tr("Exit"), 360.0, 130.0, Kind::ConfirmExit) }
     pub fn is_exit_confirm(&self) -> bool { matches!(self.kind, Kind::ConfirmExit) }
@@ -711,7 +711,7 @@ impl PixelApp {
             Kind::About => {
                 if let Some((w, h, rgba)) = crate::icons::app_icon() && let Some(img) = Image::from_rgba(w, h, &rgba) { let r = ui.take_top(72.0); ui.image(r.centered(64.0, 64.0), &img); }
                 let r = ui.take_top(28.0); ui.text_in(r, &format!("PixelCommander {}", env!("CARGO_PKG_VERSION")), FontId::Bold, ui.font_size() + 5.0, fg, 0.5);
-                for line in [tr("Fast two-panel file manager."), tr("Written in Rust with pixelui.")] { let r = ui.take_top(ui.row_height() + 2.0); ui.text_in(r, &line, FontId::Sans, ui.font_size(), fg, 0.5); }
+                for line in [tr("Fast two-panel file manager."), tr("Written in Rust with pixelui."), format!("{} {}", tr("Display:"), pixelui::backend_name())] { let r = ui.take_top(ui.row_height() + 2.0); ui.text_in(r, &line, FontId::Sans, ui.font_size(), fg, 0.5); }
                 ui.take_top(12.0);
                 let r = ui.take_top(24.0); if ui.link(r.centered(ui.text_width(crate::updater::GITHUB_URL) + 4.0, 22.0), crate::updater::GITHUB_URL) { util::open_default(crate::updater::GITHUB_URL); }
                 buttons(ui, &["OK"]).is_none()
