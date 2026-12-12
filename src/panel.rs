@@ -68,6 +68,10 @@ pub struct Panel {
     tree_state: TableState,
     pub brief_cols: usize,
     pub brief_rows: usize,
+    /// Row under the mouse pointer (drop target), updated every frame.
+    pub hover_row: Option<usize>,
+    /// Something is being dragged: outline the folder under the pointer.
+    pub drop_hint: bool,
     thumb_budget: usize,
 }
 
@@ -83,7 +87,7 @@ impl Panel {
             sort_desc: false, filter_fn_pat: None, user_filter: UserFilter::All, mode: Mode::Full, table: TableState::default(), history: vec![], hist_pos: 0,
             locked: false, lock_nav: false, qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
             columns, sizes_rx: None, sizes_stop: None, last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
-            brief_cols: 1, brief_rows: 1, thumb_budget: 0 }
+            brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, thumb_budget: 0 }
     }
 
     // ------------------------------------------------------------ location
@@ -227,6 +231,11 @@ impl Panel {
         if let Some(n) = name { self.select_name(&n); }
     }
 
+    /// The folder under the mouse pointer, as a drop target (not "..", not one of `except`).
+    pub fn drop_folder(&self, except: &[String]) -> Option<String> {
+        let e = self.entries.get(self.hover_row?)?;
+        (e.is_dir && !e.is_up() && !except.contains(&e.path) && self.fs.is_local() && !matches!(self.fs, Fs::Results(_))).then(|| e.path.clone())
+    }
     pub fn current(&self) -> Option<&Entry> { self.entries.get(self.table.cursor) }
     pub fn row_of(&self, name: &str) -> Option<usize> { self.entries.iter().position(|e| e.name == name) }
     pub fn select_row(&mut self, r: usize) { self.table.cursor = r.min(self.entries.len().saturating_sub(1)); self.table.ensure_visible(self.visible_rows()); }
@@ -506,6 +515,7 @@ impl Panel {
     }
 
     fn handle_list_response(&mut self, ui: &mut Ui, resp: &TableResponse, ev: &mut Vec<PanelEvent>) {
+        self.hover_row = resp.row_under_mouse;
         if resp.response.pressed || resp.clicked.is_some() || resp.right_clicked.is_some() { ev.push(PanelEvent::Focus); }
         if let Some(r) = resp.clicked {
             let m = resp.mods;
@@ -536,8 +546,10 @@ impl Panel {
         let me = &*self;
         let isz = (rh - 4.0).max(12.0) as u32;
         let renaming = self.renaming.as_ref().map(|x| x.0.clone());
+        let hint = if self.drop_hint { self.hover_row } else { None };
         let mut cell = |ui: &mut Ui, row: usize, col: usize, cr: Rect, sel: bool| {
             let e = &entries[row];
+            if col == 0 && hint == Some(row) && e.is_dir && !e.is_up() { let c = ui.theme().highlight; ui.stroke_rounded(cr.shrink(1.0), c, 2.0, 3.0); }
             let (c, font) = me.entry_colors(ui, e, sel);
             let fs = ui.font_size();
             let real = idx[col];
@@ -658,6 +670,7 @@ impl Panel {
             if resp.double_clicked { tr_.double_clicked = h; }
             if resp.right_clicked { tr_.right_clicked = Some(h); if let Some(i) = h { self.table.cursor = i; } }
             if resp.dragging && h.is_some() && resp.drag_delta != (0.0, 0.0) { tr_.drag_started = h; }
+            tr_.row_under_mouse = h;
         }
         if let Some(i) = tr_.clicked && !(tr_.mods.ctrl || tr_.mods.shift) { self.table.cursor = i; }
         let prev_cursor = self.table.cursor;

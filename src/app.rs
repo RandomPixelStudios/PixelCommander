@@ -26,6 +26,8 @@ pub struct PixelApp {
     pub drag: Option<(usize, Vec<Entry>)>,
     /// The current drag was handed to other programs.
     pub ext_drag: bool,
+    /// Tab under the pointer this frame (side, index): a drop target.
+    pub tab_hover: Option<(usize, usize)>,
     pub next_tab_id: u64,
     pub drives: Vec<util::Drive>,
     pub drives_at: std::time::Instant,
@@ -44,7 +46,7 @@ impl PixelApp {
     pub fn new(waker: Waker, args: &[String]) -> Self {
         let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
-            clipboard_cut: None, drag: None, ext_drag: false, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
+            clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
             update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
@@ -158,6 +160,7 @@ impl PixelApp {
         if config::b("show_buttonbar") { let r = ui.take_top(34.0); self.draw_buttonbar(ui, r); }
         if config::b("show_fkeys") { let r = ui.take_bottom(rh + 6.0); self.draw_fkeys(ui, r); }
         if config::b("show_cmdline") { let r = ui.take_bottom(rh + 8.0); self.draw_cmdline(ui, r); }
+        self.tab_hover = None;
         let body = ui.rect.shrink2(2.0, 2.0);
         let mut ratio = self.splitter;
         let (l, r) = ui.splitter(Id::new("main-split"), body, &mut ratio, true, 5.0);
@@ -291,6 +294,7 @@ impl PixelApp {
             let resp = ui.tab_bar(Id::new(("tabs", s)), tr_, &labels, self.sides[s].active, true);
             if let Some(i) = resp.clicked { if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab clicked {i}"); } self.sides[s].active = i; self.active = s; }
             if let Some(i) = resp.double_clicked.or(resp.middle_clicked).or(resp.close_clicked) { self.close_tab(s, i, false); }
+            if let Some(i) = resp.hovered { self.tab_hover = Some((s, i)); }
             if let Some((from, to)) = resp.moved {
                 if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab moved {from} -> {to}"); }
                 let side = &mut self.sides[s];
@@ -304,6 +308,7 @@ impl PixelApp {
             if let Some(i) = resp.right_clicked { self.sides[s].active = i; self.active = s; ui.open_popup_at_mouse(Id::new(("tab-menu", s))); }
             self.tab_menu(ui, s);
         }
+        for p in self.sides[s].tabs.iter_mut() { p.drop_hint = self.drag.is_some() || ui.input().hovered_files; }
         let active = self.active == s;
         let list_focus = ui.focused_id() == Some(LIST_ID) || ui.focused_id().is_none();
         if active && ui.focused_id().is_none() { ui.request_focus(LIST_ID); }
@@ -322,7 +327,11 @@ impl PixelApp {
         // dropped files from other programs
         if ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) {
             let dropped = ui.take_dropped();
-            if !dropped.is_empty() { self.active = s; self.drop_files(ui, dropped.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()); }
+            if !dropped.is_empty() {
+                self.active = s;
+                let paths: Vec<String> = dropped.into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                match self.sides[s].cur().drop_folder(&paths) { Some(f) => self.dialogs.push(Dialog::drop_choice(paths, f)), None => self.drop_files(ui, paths) }
+            }
         }
     }
 
@@ -489,7 +498,16 @@ impl PixelApp {
                 if let Some((mx, my)) = ui.mouse() && ui.window_rect().contains(mx, my) {
                     let w = ui.window_rect().w;
                     let to = if mx < w * self.splitter { 0 } else { 1 };
-                    if to != from {
+                    let dragged: Vec<String> = ents.iter().map(|e| e.path.clone()).collect();
+                    let src_dir = self.sides[from].cur().location();
+                    let tab_target = self.tab_hover.and_then(|(ts, ti)| self.sides[ts].tabs.get(ti)).and_then(|p| p.local_dir()).filter(|d| *d != src_dir);
+                    if self.sides[from].cur().fs.is_local() && let Some(folder) = tab_target {
+                        // dropped on a tab: into that tab's folder
+                        self.dialogs.push(Dialog::drop_choice(dragged, folder));
+                    } else if self.sides[from].cur().fs.is_local() && let Some(folder) = self.sides[to].cur().drop_folder(&dragged) {
+                        // dropped on a folder in the list: copy or move into it
+                        self.dialogs.push(Dialog::drop_choice(dragged, folder));
+                    } else if to != from {
                         let mv = ui.mods().shift;
                         self.active = from;
                         let names: std::collections::HashSet<String> = ents.iter().map(|e| e.name.clone()).collect();
