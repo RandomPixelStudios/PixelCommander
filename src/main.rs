@@ -1,6 +1,6 @@
 #![recursion_limit = "512"]
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! PixelCommander – two-panel file manager in the style of Total Commander, built on pixelui.
+//! PixelCommander – fast two-panel file manager, built on pixelui.
 mod app;
 mod archive;
 mod clip;

@@ -19,7 +19,7 @@ cat > "$P/.PKGINFO" <<INFO
 pkgname = $PKG
 pkgbase = $PKG
 pkgver = $VERSION-1
-pkgdesc = Two-panel file manager in the style of Total Commander (Rust)
+pkgdesc = Fast two-panel file manager for Linux and Windows
 url = https://github.com/RandomPixelStudios/PixelCommander
 builddate = $(date +%s)
 packager = RandomPixelStudios

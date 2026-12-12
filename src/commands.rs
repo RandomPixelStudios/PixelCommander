@@ -1,4 +1,4 @@
-//! The command table (Total Commander cm_ names), menus, F-key bar and default buttons.
+//! The command table (internal cm_ command ids), menus, F-key bar and default buttons.
 
 /// (command, English label, default shortcut, menu)
 pub const COMMANDS: &[(&str, &str, &str, &str)] = &[

@@ -11,7 +11,7 @@ PackageUrl: https://github.com/RandomPixelStudios/PixelCommander
 License: MIT
 LicenseUrl: https://github.com/RandomPixelStudios/PixelCommander/blob/main/LICENSE
 Copyright: Copyright (c) 2026 Random Pixel Studios
-ShortDescription: A fast two-panel file manager in the style of Total Commander.
+ShortDescription: A fast two-panel file manager for Linux and Windows.
 Description: |-
   PixelCommander is an orthodox two-panel file manager for Linux and Windows.
   It is operated mainly with the keyboard and includes tabs, archive browsing (zip, tar, 7z, rar, iso),
@@ -23,7 +23,6 @@ Tags:
 - ftp
 - orthodox-file-manager
 - sftp
-- total-commander
 - two-panel
 ReleaseNotesUrl: https://github.com/RandomPixelStudios/PixelCommander/releases/tag/v2.0.0
 ManifestType: defaultLocale

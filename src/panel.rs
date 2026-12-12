@@ -33,6 +33,7 @@ pub enum PanelEvent {
     DragStart,
     PathEntered(String),
     HistoryMenu,
+    HotlistMenu,
     DriveMenu,
     Rename(Entry, String),
     Error(String),
@@ -432,7 +433,7 @@ impl Panel {
             let s = elide(FontId::Sans, fs, &self.location_text(), pr.w - 10.0);
             ui.text_in(pr.shrink2(5.0, 0.0), &s, FontId::Sans, fs, fg, 0.0);
             let resp = ui.interact(pr, pid.with("click"));
-            if resp.double_clicked { self.path_edit = Some(self.location_text()); }
+            if resp.double_clicked { ev.push(PanelEvent::Focus); ev.push(PanelEvent::HotlistMenu); }
             else if resp.clicked { ev.push(PanelEvent::Focus); }
             ui.tooltip(&resp, pid.with("tip"), &self.location_text());
         }
@@ -495,7 +496,7 @@ impl Panel {
             else if e.is_link && e.broken { Color::rgb(160, 80, 0) }
             else if e.name.starts_with('.') && !e.is_up() { Color::rgb(128, 128, 128) }
             else { custom("color_text").unwrap_or(t.text) };
-        (c, if marked { FontId::Bold } else { FontId::Sans })
+        (c, FontId::Sans)
     }
 
     fn icon_for(&self, e: &Entry, size: u32) -> Option<Image> {

@@ -313,9 +313,8 @@ impl PixelApp {
                 if !self.ap().fs.is_local() { return; }
                 let paths = self.ap().selected_paths();
                 if paths.is_empty() { return; }
-                set_clipboard(&paths.join("\n"));
+                crate::clip::set_files(&paths, cmd == "cm_CutToClipboard");
                 self.clipboard_cut = if cmd == "cm_CutToClipboard" { Some(paths) } else { None };
-                crate::clip::set_files(&self.ap().selected_paths(), cmd == "cm_CutToClipboard");
             }
             "cm_PasteFromClipboard" => {
                 let Some(dest) = self.ap().local_dir() else { return };
@@ -596,6 +595,7 @@ impl PixelApp {
         let Ok(r) = rx.try_recv() else { return };
         self.update_check = None;
         match r {
+            Ok((ver, _)) if !self.update_manual && config::s("skip_update_version") == ver => {}
             Ok((ver, url)) if crate::updater::newer(&ver, env!("CARGO_PKG_VERSION")) => self.dialogs.push(Dialog::update_available(&ver, &url)),
             Ok(_) => if self.update_manual { self.message(&tr("Check for updates…"), &trf!("PixelCommander %s is up to date.", env!("CARGO_PKG_VERSION"))); },
             Err(e) => if self.update_manual { self.error(&e); },

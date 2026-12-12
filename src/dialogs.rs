@@ -30,7 +30,7 @@ pub enum Kind {
     Wizard(Box<crate::settings::Wizard>),
     Keyboard { st: TableState },
     About,
-    Update { ver: String, url: String },
+    Update { ver: String, url: String, never: bool },
     ConfirmExit,
 }
 
@@ -108,7 +108,7 @@ impl Dialog {
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
     pub fn keyboard() -> Self { Self::new(&tr("Keyboard shortcuts"), 640.0, 560.0, Kind::Keyboard { st: TableState::default() }) }
     pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 300.0, Kind::About) }
-    pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 460.0, 160.0, Kind::Update { ver: ver.into(), url: url.into() }) }
+    pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 520.0, 200.0, Kind::Update { ver: ver.into(), url: url.into(), never: false }) }
     pub fn confirm_exit() -> Self { Self::new(&tr("Exit"), 360.0, 130.0, Kind::ConfirmExit) }
     pub fn is_exit_confirm(&self) -> bool { matches!(self.kind, Kind::ConfirmExit) }
 }
@@ -257,12 +257,14 @@ impl PixelApp {
 
     fn draw_hotlist_menu(&mut self, ui: &mut Ui) {
         let items: Vec<(String, String)> = config::get("hotlist").as_array().map(|a| a.iter().filter_map(|x| { let v = x.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string())) }).collect()).unwrap_or_default();
-        let mut go = None; let mut add = false; let mut cfg = false;
+        let mut go = None; let mut add = false; let mut cfg = false; let mut edit = false;
         ui.popup_menu(Id::new("hotlist-menu"), |m| {
             for (i, (n, p)) in items.iter().enumerate() { let key = if i < 9 { format!("{}", i + 1) } else { String::new() }; if m.item(&n.to_string(), &key) { go = Some(p.clone()); } }
             if !items.is_empty() { m.separator(); }
             if m.item(&tr("Add current folder"), "") { add = true; }
             if m.item(&tr("Configure hotlist…"), "") { cfg = true; }
+            m.separator();
+            if m.item(&tr("Edit path…"), "") { edit = true; }
         });
         if let Some(p) = go { let a = self.active; if let Err(e) = self.set_location_checked(a, &p) { self.error(&e); } }
         if add {
@@ -273,6 +275,7 @@ impl PixelApp {
             config::set("hotlist", serde_json::Value::Array(arr)); config::save();
         }
         if cfg { self.dialogs.push(Dialog::hotlist()); }
+        if edit { let p = self.ap_mut(); p.path_edit = Some(p.location_text()); }
     }
 
     fn draw_jobs(&mut self, ui: &mut Ui) {
@@ -708,14 +711,22 @@ impl PixelApp {
             Kind::About => {
                 if let Some((w, h, rgba)) = crate::icons::app_icon() && let Some(img) = Image::from_rgba(w, h, &rgba) { let r = ui.take_top(72.0); ui.image(r.centered(64.0, 64.0), &img); }
                 let r = ui.take_top(28.0); ui.text_in(r, &format!("PixelCommander {}", env!("CARGO_PKG_VERSION")), FontId::Bold, ui.font_size() + 5.0, fg, 0.5);
-                let r = ui.take_top(60.0); ui.text_in(r, &tr("Two-panel file manager in the style of Total Commander.\nWritten in Rust with pixelui."), FontId::Sans, ui.font_size(), fg, 0.5);
+                for line in [tr("Fast two-panel file manager."), tr("Written in Rust with pixelui.")] { let r = ui.take_top(ui.row_height() + 2.0); ui.text_in(r, &line, FontId::Sans, ui.font_size(), fg, 0.5); }
+                ui.take_top(12.0);
                 let r = ui.take_top(24.0); if ui.link(r.centered(ui.text_width(crate::updater::GITHUB_URL) + 4.0, 22.0), crate::updater::GITHUB_URL) { util::open_default(crate::updater::GITHUB_URL); }
                 buttons(ui, &["OK"]).is_none()
             }
-            Kind::Update { ver, url } => {
-                let r = ui.take_top(60.0);
+            Kind::Update { ver, url, never } => {
+                let r = ui.take_top(48.0);
                 ui.label_wrapped(r, &trf!("PixelCommander %s is available (installed: %s).", ver, env!("CARGO_PKG_VERSION")), fg);
-                match buttons(ui, &["Download", "Later"]) { Some(0) => { util::open_default(url); false } Some(_) => false, None => true }
+                check(ui, never, &tr("Don't check for updates at startup any more"));
+                let choice = buttons(ui, &["Download", "Skip this version", "Later"]);
+                if choice.is_some() {
+                    if *never { config::set("check_updates_on_start", false); }
+                    if choice == Some(1) { config::set("skip_update_version", ver.as_str()); }
+                    config::save();
+                }
+                match choice { Some(0) => { util::open_default(url); false } Some(_) => false, None => true }
             }
             Kind::ConfirmExit => {
                 let r = ui.take_top(40.0); ui.label(r, &tr("Exit PixelCommander?"));

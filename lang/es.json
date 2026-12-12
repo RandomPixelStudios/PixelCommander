@@ -175,7 +175,7 @@
 "Create link here": "Crear enlace aquí",
 "Create link…": "Crear enlace…",
 "Ctrl+A / Ctrl+Num+ also marks folders": "Ctrl+A / Ctrl+Num+ también marca carpetas",
-"Ctrl+Alt+letters (TC default)": "Ctrl+Alt+letras (predeterminado de TC)",
+"Ctrl+Alt+letters": "Ctrl+Alt+letras",
 "Cursor (selection bar)": "Cursor (barra de selección)",
 "Cursor text": "Texto del cursor",
 "Custom (filter)…": "Personalizado (filtro)…",
@@ -666,7 +666,8 @@
 "Tooltip:": "Información emergente:",
 "Total": "Total",
 "Trust this server and save its key?": "¿Confiar en este servidor y guardar su clave?",
-"Two-panel file manager in the style of Total Commander.\nWritten in Rust with pixelui.": "Gestor de archivos de dos paneles al estilo de Total Commander.\nEscrito en Rust con pixelui.",
+"Fast two-panel file manager.": "Gestor de archivos rápido de dos paneles.",
+"Written in Rust with pixelui.": "Escrito en Rust con pixelui.",
 "Type:": "Tipo:",
 "Undo": "Deshacer",
 "Undone.": "Deshecho.",
@@ -744,5 +745,8 @@
 "“-symbolic” variants": "variantes “-symbolic”",
 "“gio” was not found (package gvfs / libglib2.0-bin).": "No se encontró “gio” (paquete gvfs / libglib2.0-bin).",
 "← Copy to the left": "← Copiar a la izquierda",
-"★ Star PixelCommander on GitHub": "★ Dale una estrella a PixelCommander en GitHub"
+"★ Star PixelCommander on GitHub": "★ Dale una estrella a PixelCommander en GitHub",
+"Edit path…": "Editar ruta…",
+"Skip this version": "Omitir esta versión",
+"Don't check for updates at startup any more": "No buscar más actualizaciones al iniciar"
 }

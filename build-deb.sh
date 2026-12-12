@@ -35,7 +35,7 @@ Recommends: xdg-utils
 Suggests: 7zip | p7zip-full, unrar
 Maintainer: Random Pixel Studios <noreply@github.com>
 Homepage: https://github.com/RandomPixelStudios/PixelCommander
-Description: Two-panel file manager in the style of Total Commander
+Description: Fast two-panel file manager for Linux and Windows
  PixelCommander is an orthodox two-panel file manager written in Rust:
  tabs, function key bar, internal viewer and editor, archive browsing
  (zip/tar/7z/rar), file search, multi-rename, folder compare and sync,

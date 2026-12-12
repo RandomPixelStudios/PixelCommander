@@ -74,7 +74,7 @@ impl Settings {
                     ("confirm_exit", "Confirm exit"), ("check_updates_on_start", "Check for updates at startup"), ("dblclick_up", "Double-click on empty space = parent folder")] { b(ui, k, t); }
             }
             2 => {
-                choice(ui, "quicksearch_mode", "Start quick search with:", &[("ctrlalt", "Ctrl+Alt+letters (TC default)"), ("alt", "Alt+letters"), ("letters", "Letters only"), ("letters_dialog", "Letters with search dialog"), ("off", "Disabled (letters → command line)")]);
+                choice(ui, "quicksearch_mode", "Start quick search with:", &[("ctrlalt", "Ctrl+Alt+letters"), ("alt", "Alt+letters"), ("letters", "Letters only"), ("letters_dialog", "Letters with search dialog"), ("off", "Disabled (letters → command line)")]);
                 for (k, t) in [("qs_show_dialog", "Show search dialog for Ctrl+Alt / Alt too (otherwise hidden, shown in the status bar)"), ("qs_match_begin", "Beginning: name must start with the input (otherwise * before it)"),
                     ("qs_match_end", "End: name must end with the input (otherwise * after it)"), ("qs_filter", "Filter: show only matching files (always, not only with Ctrl+S)")] { b(ui, k, t); }
                 choice(ui, "qs_kind", "Search in:", &[("both", "Files and folders"), ("files", "Files only"), ("dirs", "Folders only")]);
@@ -168,7 +168,7 @@ impl Settings {
         let rh = ui.row_height();
         let (form, list_area) = ui.rect.cut_bottom(rh * 3.0 + 30.0);
         let (side, list) = list_area.cut_right(150.0);
-        let labels: Vec<String> = self.buttons.iter().map(|(c, _, t)| if c == "-" { tr("--- Separator ---") } else { crate::trf!("%s – %s", c, if t.is_empty() { crate::commands::label(c).map(tr).unwrap_or_default() } else { tr(t) }) }).collect();
+        let labels: Vec<String> = self.buttons.iter().map(|(c, _, t)| if c == "-" { tr("--- Separator ---") } else { if t.is_empty() { crate::commands::label(c).map(tr).unwrap_or_else(|| c.clone()) } else { tr(t) } }).collect();
         let resp = ui.list_box(Id::new("set-btns"), list, &labels, &mut self.btn_st, true);
         if (resp.cursor_moved || resp.clicked.is_some()) && let Some(b) = self.buttons.get(self.btn_st.cursor) { self.btn_cmd = b.0.clone(); self.btn_tip = b.2.clone(); }
         let mut sr = side.shrink2(8.0, 0.0);

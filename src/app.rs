@@ -30,6 +30,9 @@ pub struct PixelApp {
     pub update_check: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
     pub update_manual: bool,
     pub theme_applied: String,
+    /// Last saved tab layout, to save again as soon as it changes.
+    pub saved_tabs: String,
+    pub saved_at: std::time::Instant,
 }
 
 pub const LIST_ID: Id = Id(0x5ce1_1157);
@@ -40,7 +43,7 @@ impl PixelApp {
         let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
             clipboard_cut: None, drag: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
-            update_manual: false, theme_applied: String::new() };
+            update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
             let key = app.sides[s].key;
@@ -52,7 +55,12 @@ impl PixelApp {
             for t in &tabs {
                 let loc = t.get("location").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let mut p = app.new_panel();
-                if p.set_location(&loc, None, true, false).is_err() { continue; }
+                // a folder that is gone (or a connection that fails) must not drop the tab with its lock
+                if p.set_location(&loc, None, true, false).is_err() {
+                    let mut up = loc.clone();
+                    while !util::is_abs(&up) || !std::path::Path::new(&up).is_dir() { if util::is_root(&up) || !util::is_abs(&up) { up = util::home_str(); break; } up = util::parent_dir(&up); }
+                    if p.set_location(&up, None, true, false).is_err() { continue; }
+                }
                 if let Some(m) = t.get("mode").and_then(|v| v.as_str()) { p.mode = Mode::from_name(m); }
                 p.locked = t.get("locked").and_then(|v| v.as_bool()).unwrap_or(false);
                 p.lock_nav = t.get("lock_nav").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -70,6 +78,7 @@ impl PixelApp {
             app.sides[s].active = a.min(app.sides[s].tabs.len() - 1);
         }
         app.active = if config::s("active_panel") == "right" { 1 } else { 0 };
+        app.saved_tabs = app.tabs_state().to_string();
         if config::b("check_updates_on_start") { app.start_update_check(false); }
         app
     }
@@ -80,13 +89,29 @@ impl PixelApp {
     pub fn op(&self) -> &Panel { self.sides[1 - self.active].cur() }
     pub fn op_mut(&mut self) -> &mut Panel { self.sides[1 - self.active].cur_mut() }
 
-    pub fn save_state(&self) {
+    /// Tabs of both sides as stored in the configuration.
+    pub fn tabs_state(&self) -> serde_json::Value {
+        let side = |s: &Side| {
+            let tabs: Vec<serde_json::Value> = s.tabs.iter().filter(|p| !matches!(p.fs, Fs::Results(_))).map(|p| serde_json::json!({
+                "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "sort": [p.sort_col, p.sort_desc] })).collect();
+            serde_json::json!({"tabs": tabs, "active": s.active})
+        };
+        serde_json::json!([side(&self.sides[0]), side(&self.sides[1])])
+    }
+
+    /// Save the tabs as soon as they change, so they survive a crash or a logout without a clean exit.
+    fn autosave_tabs(&mut self) {
+        if self.saved_at.elapsed() < Duration::from_secs(2) { return; }
+        self.saved_at = std::time::Instant::now();
+        let st = self.tabs_state().to_string();
+        if st != self.saved_tabs { self.save_state(); }
+    }
+
+    pub fn save_state(&mut self) {
+        let st = self.tabs_state();
+        self.saved_tabs = st.to_string();
         config::with_mut(|c| {
-            for s in &self.sides {
-                let tabs: Vec<serde_json::Value> = s.tabs.iter().filter(|p| !matches!(p.fs, Fs::Results(_))).map(|p| serde_json::json!({
-                    "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "sort": [p.sort_col, p.sort_desc] })).collect();
-                c.set(s.key, serde_json::json!({"tabs": tabs, "active": s.active}));
-            }
+            for (i, s) in self.sides.iter().enumerate() { c.set(s.key, st[i].clone()); }
             c.set("active_panel", if self.active == 0 { "left" } else { "right" });
             c.set("splitter", self.splitter as f64);
             let p = self.ap();
@@ -138,6 +163,9 @@ impl PixelApp {
         if (ratio - self.splitter).abs() > 1e-4 { self.splitter = ratio; }
         self.draw_side(ui, 0, l);
         self.draw_side(ui, 1, r);
+        // dropped from another program but the pointer was not over a panel (X11 reports no position during a drop)
+        let dropped = ui.take_dropped();
+        if !dropped.is_empty() { self.drop_files(ui, dropped.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()); }
 
         let dialog_open = !self.dialogs.is_empty() || !self.jobs.is_empty();
         self.draw_dialogs(ui);
@@ -146,6 +174,7 @@ impl PixelApp {
         self.draw_windows(ui);
         if !dialog_open { self.handle_keys(ui); }
         if ui.close_requested() { self.save_state(); }
+        self.autosave_tabs();
     }
 
     // ------------------------------------------------------------ menu
@@ -261,6 +290,14 @@ impl PixelApp {
             let resp = ui.tab_bar(Id::new(("tabs", s)), tr_, &labels, self.sides[s].active, true);
             if let Some(i) = resp.clicked { self.sides[s].active = i; self.active = s; }
             if let Some(i) = resp.double_clicked.or(resp.middle_clicked).or(resp.close_clicked) { self.close_tab(s, i, false); }
+            if let Some((from, to)) = resp.moved {
+                let side = &mut self.sides[s];
+                let cur = side.active;
+                let p = side.tabs.remove(from);
+                side.tabs.insert(to, p);
+                side.active = if cur == from { to } else if from < cur && to >= cur { cur - 1 } else if from > cur && to <= cur { cur + 1 } else { cur };
+                self.active = s;
+            }
             if resp.empty_double_clicked { self.active = s; self.run_cmd(ui, "cm_OpenNewTab"); }
             if let Some(i) = resp.right_clicked { self.sides[s].active = i; self.active = s; ui.open_popup_at_mouse(Id::new(("tab-menu", s))); }
             self.tab_menu(ui, s);
@@ -302,7 +339,7 @@ impl PixelApp {
     }
 
     pub fn go_drive(&mut self, ui: &mut Ui, s: usize, path: &str) {
-        // TC: remember the last folder per drive and side
+        // remember the last folder per drive and side
         thread_local! { static LAST: std::cell::RefCell<std::collections::HashMap<(usize, String), String>> = Default::default(); }
         let cur = self.sides[s].cur().inner.clone();
         if let Some(d) = self.drives.iter().filter(|d| cur.starts_with(&d.path)).max_by_key(|d| d.path.len()) { LAST.with(|l| l.borrow_mut().insert((s, d.path.clone()), cur.clone())); }
@@ -361,6 +398,7 @@ impl PixelApp {
                 self.focus_list(ui);
             }
             PanelEvent::HistoryMenu => { self.active = s; ui.open_popup_at_mouse(Id::new(("hist-menu", s))); }
+            PanelEvent::HotlistMenu => { self.active = s; ui.open_popup_at_mouse(Id::new("hotlist-menu")); }
             PanelEvent::DriveMenu => { let id = Id::new(("drive-menu", s)); ui.open_popup_at_mouse(id); }
             PanelEvent::Rename(e, n) => self.rename_entry(ui, s, e, n),
             PanelEvent::Error(m) => self.error(&m),
@@ -375,7 +413,7 @@ impl PixelApp {
         if let Some(i) = jump && let Err(e) = self.sides[s].cur_mut().hist_jump(i) { self.error(&e); }
     }
 
-    /// Locked tabs open a new tab when the folder changes (TC).
+    /// Locked tabs open a new tab when the folder changes.
     pub fn set_location_checked(&mut self, s: usize, loc: &str) -> Result<(), String> {
         let p = self.sides[s].cur();
         if p.locked && !p.lock_nav && loc != p.location() {

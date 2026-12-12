@@ -63,7 +63,7 @@ pub fn format_mode(mode: Option<u32>) -> String {
     c.into_iter().collect()
 }
 
-/// TC style: extension is everything after the last dot (not for leading dots / dirs).
+/// Extension is everything after the last dot (not for leading dots / dirs).
 pub fn split_ext(name: &str, is_dir: bool) -> (&str, &str) {
     if is_dir || name == ".." { return (name, ""); }
     match name.rfind('.') { Some(i) if i > 0 => (&name[..i], &name[i + 1..]), _ => (name, "") }
@@ -99,7 +99,7 @@ pub fn fnmatch(name: &str, pat: &str) -> bool {
     go(&n, &p)
 }
 
-/// Total Commander like file mask: "*.txt *.doc | *.bak dir\". Spaces or ';' separate, '|' starts excludes,
+/// File mask: "*.txt *.doc | *.bak dir\". Spaces or ';' separate, '|' starts excludes,
 /// a trailing '/' or '\' means directories only.
 #[derive(Clone, Debug)]
 pub struct Mask { pub text: String, pub include: Vec<(String, bool)>, pub exclude: Vec<(String, bool)> }
