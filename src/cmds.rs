@@ -165,6 +165,7 @@ impl PixelApp {
 
     // ------------------------------------------------------------ dispatcher
     pub fn run_cmd(&mut self, ui: &mut Ui, cmd: &str) {
+        if std::env::var_os("PC_DEBUG").is_some() { eprintln!("cmd {cmd}"); }
         let a = self.active;
         macro_rules! nav { ($e:expr) => { if let Err(e) = $e { self.error(&e); } }; }
         match cmd {
