@@ -535,6 +535,7 @@
 "Root folder (Ctrl+\\)": "Stammordner (Strg+\\)",
 "Rotate left (L)": "Nach links drehen (L)",
 "Rotate right (R)": "Nach rechts drehen (R)",
+"Copy image (Ctrl+C)": "Bild kopieren (Strg+C)",
 "Run": "Ausführen",
 "Run program?\n%s": "Programm ausführen?\n%s",
 "Run setup wizard…": "Einrichtungsassistent starten…",

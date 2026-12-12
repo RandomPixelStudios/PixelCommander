@@ -535,6 +535,7 @@
 "Root folder (Ctrl+\\)": "Carpeta raíz (Ctrl+\\)",
 "Rotate left (L)": "Girar a la izquierda (L)",
 "Rotate right (R)": "Girar a la derecha (R)",
+"Copy image (Ctrl+C)": "Copiar imagen (Ctrl+C)",
 "Run": "Ejecutar",
 "Run program?\n%s": "¿Ejecutar programa?\n%s",
 "Run setup wizard…": "Ejecutar el asistente de configuración…",

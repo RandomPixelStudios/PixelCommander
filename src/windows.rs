@@ -244,6 +244,13 @@ impl ImageWin {
         let i = match self.rot { 1 => i.rotate90(), 2 => i.rotate180(), _ => i.rotate270() }.to_rgba8();
         Image::from_rgba(i.width(), i.height(), i.as_raw())
     }
+    /// Copies the shown image (with rotation) to the clipboard.
+    fn copy_image(&self) {
+        let path = &self.files[self.idx];
+        let Ok(i) = image::open(path) else { return };
+        let i = match self.rot { 0 => i, 1 => i.rotate90(), 2 => i.rotate180(), _ => i.rotate270() }.to_rgba8();
+        pixelui::set_clipboard_image(i.width(), i.height(), i.as_raw());
+    }
     fn draw(&mut self, ui: &mut Ui) -> bool {
         thread_local! { static ROT: std::cell::RefCell<Option<(String, u8, Image)>> = const { std::cell::RefCell::new(None) }; }
         if self.img.is_none() { self.img = Some(icons::load_image(&self.files[self.idx], None)); }
@@ -261,6 +268,7 @@ impl ImageWin {
         if b(ui, "⤢", &tr("Fit to window (0)")) { self.zoom = None; self.pan = (0.0, 0.0); }
         if b(ui, "↺", &tr("Rotate left (L)")) { self.rot = (self.rot + 3) % 4; }
         if b(ui, "↻", &tr("Rotate right (R)")) { self.rot = (self.rot + 1) % 4; }
+        let mut copy = b(ui, "⧉", &tr("Copy image (Ctrl+C)"));
         let body = ui.rect;
         ui.fill(body, Color::rgb(32, 32, 32));
         let key = (self.files[self.idx].clone(), self.rot);
@@ -292,6 +300,8 @@ impl ImageWin {
         if ui.key(Key::Char('1'), Mods::NONE) { self.zoom = Some(1.0); }
         if ui.key(Key::Char('r'), Mods::NONE) { self.rot = (self.rot + 1) % 4; }
         if ui.key(Key::Char('l'), Mods::NONE) { self.rot = (self.rot + 3) % 4; }
+        if ui.key(Key::Char('c'), Mods { ctrl: true, ..Mods::NONE }) || ui.key(Key::Insert, Mods { ctrl: true, ..Mods::NONE }) { copy = true; }
+        if copy { self.copy_image(); }
         if go != 0 { let n = self.files.len() as i64; self.idx = (self.idx as i64 + go).clamp(0, n - 1) as usize; self.img = None; self.rot = 0; self.zoom = None; self.pan = (0.0, 0.0); }
         !close_key(ui)
     }
