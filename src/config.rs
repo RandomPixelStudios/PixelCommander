@@ -3,7 +3,6 @@
 use serde_json::{json, Map, Value};
 use std::{cell::RefCell, path::PathBuf};
 
-pub fn is_windows() -> bool { cfg!(windows) }
 
 fn exe_dir() -> Option<PathBuf> { std::env::current_exe().ok()?.parent().map(|p| p.to_path_buf()) }
 

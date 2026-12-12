@@ -8,7 +8,6 @@ pub const COL_EXT: usize = 1;
 pub const COL_SIZE: usize = 2;
 pub const COL_DATE: usize = 3;
 pub const COL_ATTR: usize = 4;
-pub const HEADERS: [&str; 5] = ["Name", "Ext.", "Size", "Date", "Attr."];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode { Full, Brief, Thumbs, Tree }
@@ -34,7 +33,6 @@ pub enum PanelEvent {
     PathEntered(String),
     HistoryMenu,
     HotlistMenu,
-    DriveMenu,
     Rename(Entry, String),
     Error(String),
 }

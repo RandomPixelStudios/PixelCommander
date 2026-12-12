@@ -84,7 +84,7 @@ fn walk(root: &str, out: &mut Vec<(String, bool, bool)>) {
 
 fn copy_stat(src: &str, dst: &str) {
     if let Ok(m) = fs::metadata(src) {
-        let _ = filetime::set_file_mtime(dst, filetime::FileTime::from_last_modification_time(&m));
+        if let Ok(t) = m.modified() { let _ = crate::util::set_mtime(dst, t); }
         let _ = fs::set_permissions(dst, m.permissions());
     }
 }

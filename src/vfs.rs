@@ -84,7 +84,6 @@ impl ResultFs {
 pub enum Fs { Local, Archive(Rc<ArchiveFs>), Results(Rc<ResultFs>), Remote(Rc<RemoteFs>) }
 
 impl Fs {
-    pub fn kind(&self) -> &'static str { match self { Fs::Local => "local", Fs::Archive(_) => "archive", Fs::Results(_) => "results", Fs::Remote(_) => "ftp" } }
     pub fn is_local(&self) -> bool { matches!(self, Fs::Local | Fs::Results(_)) }
     pub fn writable(&self) -> bool { matches!(self, Fs::Local | Fs::Remote(_)) }
     pub fn list(&self, inner: &str, show_hidden: bool) -> Result<Vec<Entry>, String> {
@@ -110,18 +109,6 @@ impl Fs {
             Fs::Remote(_) => remote::parent(inner),
             Fs::Results(_) => String::new(),
         }
-    }
-    pub fn join(&self, inner: &str, name: &str) -> String {
-        match self {
-            Fs::Local => util::join(inner, name),
-            Fs::Archive(_) => if inner.is_empty() { name.to_string() } else { format!("{inner}/{name}") },
-            Fs::Remote(_) => remote::join(inner, name),
-            Fs::Results(_) => name.to_string(),
-        }
-    }
-    pub fn same(&self, o: &Fs) -> bool {
-        match (self, o) { (Fs::Local, Fs::Local) => true, (Fs::Archive(a), Fs::Archive(b)) => Rc::ptr_eq(a, b),
-            (Fs::Results(a), Fs::Results(b)) => Rc::ptr_eq(a, b), (Fs::Remote(a), Fs::Remote(b)) => Rc::ptr_eq(a, b), _ => false }
     }
 }
 

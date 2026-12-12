@@ -89,7 +89,6 @@ impl PixelApp {
     pub fn ap(&self) -> &Panel { self.sides[self.active].cur() }
     pub fn ap_mut(&mut self) -> &mut Panel { self.sides[self.active].cur_mut() }
     pub fn op(&self) -> &Panel { self.sides[1 - self.active].cur() }
-    pub fn op_mut(&mut self) -> &mut Panel { self.sides[1 - self.active].cur_mut() }
 
     /// Tabs of both sides as stored in the configuration.
     pub fn tabs_state(&self) -> serde_json::Value {
@@ -405,7 +404,6 @@ impl PixelApp {
             }
             PanelEvent::HistoryMenu => { self.active = s; ui.open_popup_at_mouse(Id::new(("hist-menu", s))); }
             PanelEvent::HotlistMenu => { self.active = s; ui.open_popup_at_mouse(Id::new("hotlist-menu")); }
-            PanelEvent::DriveMenu => { let id = Id::new(("drive-menu", s)); ui.open_popup_at_mouse(id); }
             PanelEvent::Rename(e, n) => self.rename_entry(ui, s, e, n),
             PanelEvent::Error(m) => self.error(&m),
         }

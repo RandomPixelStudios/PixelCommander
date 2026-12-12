@@ -210,21 +210,6 @@ pub fn normpath(p: &str) -> String {
 
 pub fn is_abs(p: &str) -> bool { Path::new(p).is_absolute() || (!cfg!(windows) && p.starts_with('/')) }
 
-/// Existing directory for path, matching each component case-insensitively if needed.
-pub fn find_dir_nocase(path: &str) -> Option<String> {
-    let path = normpath(path);
-    if Path::new(&path).is_dir() { return Some(path); }
-    if cfg!(windows) { return None; }
-    let mut cur = PathBuf::from("/");
-    for part in path.split('/').filter(|x| !x.is_empty()) {
-        let nxt = cur.join(part);
-        if nxt.is_dir() { cur = nxt; continue; }
-        let lower = part.to_lowercase();
-        let found = std::fs::read_dir(&cur).ok()?.flatten().find(|e| e.file_name().to_string_lossy().to_lowercase() == lower && e.path().is_dir())?;
-        cur = found.path();
-    }
-    Some(cur.to_string_lossy().into_owned())
-}
 
 pub fn unique_name(path: &str) -> String {
     if std::fs::symlink_metadata(path).is_err() { return path.to_string(); }
@@ -578,4 +563,18 @@ mod tests {
         assert_eq!(normpath("/a/../../b"), "/b");
         assert_eq!(join("/a", "b"), "/a/b");
     }
+}
+
+/// Set the modification time of a file or folder.
+pub fn set_mtime(path: impl AsRef<Path>, t: std::time::SystemTime) -> std::io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    { use std::os::windows::fs::OpenOptionsExt; o.write(true).custom_flags(0x0200_0000); } // FILE_FLAG_BACKUP_SEMANTICS: folders too
+    o.open(path)?.set_times(std::fs::FileTimes::new().set_modified(t))
+}
+/// Set the modification time from seconds since 1970 (negative: before).
+pub fn set_mtime_secs(path: impl AsRef<Path>, secs: i64) -> std::io::Result<()> {
+    let t = if secs >= 0 { std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64) } else { std::time::UNIX_EPOCH - std::time::Duration::from_secs(secs.unsigned_abs()) };
+    set_mtime(path, t)
 }

@@ -451,7 +451,7 @@ impl PixelApp {
                         for p in &paths {
                             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let is_dir = std::path::Path::new(p).is_dir(); let mm = if is_dir && !*recursive || !is_dir { m } else { m | ((m & 0o444) >> 2) }; if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
                             #[cfg(windows)] { if let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
-                            if let Some(t) = mt && let Err(e) = filetime::set_file_mtime(p, filetime::FileTime::from_unix_time(t, 0)) { errs.push(format!("{p}: {e}")); }
+                            if let Some(t) = mt && let Err(e) = util::set_mtime_secs(p, t) { errs.push(format!("{p}: {e}")); }
                         }
                         *after = Some(Box::new(move |app, _| { if !errs.is_empty() { app.error(&errs.join("\n")); } app.refresh_all(); }));
                         false

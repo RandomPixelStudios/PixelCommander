@@ -412,7 +412,7 @@ impl Editor {
 
 // ---------------------------------------------------------------- find files
 
-pub struct Search { id: u64, mask: String, dir: String, text: String, case: bool, regex: bool, subdirs: bool, hidden: bool, archives: bool,
+pub struct Search { id: u64, mask: String, dir: String, text: String, case: bool, regex: bool, subdirs: bool, hidden: bool,
     results: Vec<String>, st: TableState, running: Option<(mpsc::Receiver<SMsg>, Arc<AtomicBool>)>, status: String }
 
 enum SMsg { Found(String), Dir(String), Done(usize) }
@@ -420,7 +420,7 @@ enum SMsg { Found(String), Dir(String), Done(usize) }
 impl Search {
     fn new(id: u64, start: &str) -> Self {
         Search { id, mask: config::strings("search_history").first().cloned().unwrap_or("*".into()), dir: start.into(), text: String::new(), case: false, regex: false,
-            subdirs: true, hidden: config::b("show_hidden"), archives: false, results: vec![], st: TableState::default(), running: None, status: String::new() }
+            subdirs: true, hidden: config::b("show_hidden"), results: vec![], st: TableState::default(), running: None, status: String::new() }
     }
     fn start(&mut self, waker_ui: &mut Ui) {
         self.results.clear(); self.st = TableState::default();
@@ -813,7 +813,7 @@ impl Sync {
             for r in &self.rows {
                 let (src, dst) = match r.action { 1 => (util::join(&self.left, &r.rel), util::join(&self.right, &r.rel)), -1 => (util::join(&self.right, &r.rel), util::join(&self.left, &r.rel)), _ => continue };
                 if let Some(p) = std::path::Path::new(&dst).parent() { let _ = std::fs::create_dir_all(p); }
-                match std::fs::copy(&src, &dst) { Ok(_) => { n += 1; if let Ok(m) = std::fs::metadata(&src) { let _ = filetime::set_file_mtime(&dst, filetime::FileTime::from_last_modification_time(&m)); } } Err(e) => errs.push(format!("{}: {e}", r.rel)) }
+                match std::fs::copy(&src, &dst) { Ok(_) => { n += 1; if let Ok(t) = std::fs::metadata(&src).and_then(|m| m.modified()) { let _ = util::set_mtime(&dst, t); } } Err(e) => errs.push(format!("{}: {e}", r.rel)) }
             }
             self.compare();
             self.msg = if errs.is_empty() { trf!("%d file(s) copied.", n) } else { errs.join("; ") };

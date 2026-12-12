@@ -235,7 +235,7 @@ impl ArchiveFs {
                     let mode = e.header().mode().ok(); let mt = e.header().mtime().ok();
                     copy(&mut e, &out, progress)?;
                     #[cfg(unix)] if let Some(m) = mode { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(m & 0o777)); }
-                    if let Some(m) = mt { let t = filetime::FileTime::from_unix_time(m as i64, 0); let _ = filetime::set_file_mtime(&out, t); }
+                    if let Some(m) = mt { let _ = crate::util::set_mtime_secs(&out, m as i64); }
                 }
             }
             Backend::Single(c) => {
