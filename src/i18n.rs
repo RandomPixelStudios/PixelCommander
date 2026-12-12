@@ -58,12 +58,18 @@ mod tests {
     /// All string literals passed to the translation functions in the sources.
     fn ui_strings() -> Vec<String> {
         let re = regex::Regex::new(r#"(?:\btr|trf!)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+        let btn = regex::Regex::new(r#"\bbuttons\(ui, &\[([^\]]*)\]"#).unwrap();
+        let lit = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
         let mut out = Vec::new();
         for e in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().flatten() {
             let src = std::fs::read_to_string(e.path()).unwrap();
             for c in re.captures_iter(&src) {
                 let s: String = serde_json::from_str(&format!("\"{}\"", &c[1])).unwrap();
                 if s != "English text" { out.push(s); }
+            }
+            // button rows: buttons(ui, &["OK", "Cancel"]) translate each label
+            for arr in btn.captures_iter(&src) {
+                for c in lit.captures_iter(&arr[1]) { out.push(serde_json::from_str(&format!("\"{}\"", &c[1])).unwrap()); }
             }
         }
         out.sort(); out.dedup(); out

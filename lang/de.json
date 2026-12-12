@@ -749,5 +749,12 @@
 "Edit path…": "Pfad bearbeiten…",
 "Skip this version": "Diese Version überspringen",
 "Don't check for updates at startup any more": "Beim Start nicht mehr nach Updates suchen",
-"Display:": "Anzeige:"
+"Display:": "Anzeige:",
+"Connect": "Verbinden",
+"Download": "Herunterladen",
+"Later": "Später",
+"No": "Nein",
+"Retry": "Wiederholen",
+"Yes": "Ja",
+"Filter: %s (Esc clears)": "Filter: %s (Esc löscht)"
 }

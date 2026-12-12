@@ -3,6 +3,8 @@ pub const GITHUB_URL: &str = "https://github.com/RandomPixelStudios/PixelCommand
 
 /// (version, release page url)
 pub fn latest() -> Result<(String, String), String> {
+    // test hook: pretend this version is the latest release
+    if let Ok(v) = std::env::var("PC_FAKE_UPDATE") { return Ok((v, GITHUB_URL.to_string())); }
     let r = ureq::get("https://api.github.com/repos/RandomPixelStudios/PixelCommander/releases/latest")
         .set("User-Agent", "PixelCommander").set("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(10)).call().map_err(|e| e.to_string())?;

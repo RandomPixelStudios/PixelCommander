@@ -749,5 +749,12 @@
 "Edit path…": "Editar caminho…",
 "Skip this version": "Ignorar esta versão",
 "Don't check for updates at startup any more": "Não procurar mais atualizações ao iniciar",
-"Display:": "Ecrã:"
+"Display:": "Ecrã:",
+"Connect": "Ligar",
+"Download": "Transferir",
+"Later": "Mais tarde",
+"No": "Não",
+"Retry": "Repetir",
+"Yes": "Sim",
+"Filter: %s (Esc clears)": "Filtro: %s (Esc limpa)"
 }

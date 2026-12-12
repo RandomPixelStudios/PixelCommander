@@ -290,9 +290,10 @@ impl PixelApp {
             let (tr_, rest) = r.cut_top(rh + 6.0); r = rest;
             let labels: Vec<String> = self.sides[s].tabs.iter().map(|p| p.tab_title()).collect();
             let resp = ui.tab_bar(Id::new(("tabs", s)), tr_, &labels, self.sides[s].active, true);
-            if let Some(i) = resp.clicked { self.sides[s].active = i; self.active = s; }
+            if let Some(i) = resp.clicked { if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab clicked {i}"); } self.sides[s].active = i; self.active = s; }
             if let Some(i) = resp.double_clicked.or(resp.middle_clicked).or(resp.close_clicked) { self.close_tab(s, i, false); }
             if let Some((from, to)) = resp.moved {
+                if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab moved {from} -> {to}"); }
                 let side = &mut self.sides[s];
                 let cur = side.active;
                 let p = side.tabs.remove(from);

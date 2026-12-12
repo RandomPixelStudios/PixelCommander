@@ -283,7 +283,7 @@ impl Panel {
     pub fn status_text(&self) -> String {
         let (ms, s, mf, f, md, d) = self.stats();
         let extra = if !self.qs_buffer.is_empty() { format!("{}: {}   |   ", tr("Quick search"), self.qs_buffer) }
-            else if self.filter_fn_pat.is_some() && !self.qs.open { format!("Filter: {} (Esc clears)   |   ", self.qs.text) } else { String::new() };
+            else if self.filter_fn_pat.is_some() && !self.qs.open { format!("{}   |   ", crate::trf!("Filter: %s (Esc clears)", self.qs.text)) } else { String::new() };
         extra + &crate::trf!("%s / %s in %d / %d file(s), %d / %d dir(s)", util::human_size(ms), util::human_size(s), mf, f, md, d)
     }
 
