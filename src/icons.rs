@@ -77,7 +77,12 @@ pub fn for_name(name: &str, is_dir: bool, size: u32) -> Option<Image> {
 }
 
 /// The application icon as RGBA for the window.
+/// Decoded once: the source PNG is large and child windows ask for it every frame.
 pub fn app_icon() -> Option<(u32, u32, Vec<u8>)> {
+    static ICON: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
+    ICON.get_or_init(decode_app_icon).clone()
+}
+fn decode_app_icon() -> Option<(u32, u32, Vec<u8>)> {
     let img = image::load_from_memory(include_bytes!("../assets/pixelcommander.png")).ok()?.to_rgba8();
     let img = image::imageops::resize(&img, 64, 64, image::imageops::FilterType::Triangle);
     Some((64, 64, img.into_raw()))

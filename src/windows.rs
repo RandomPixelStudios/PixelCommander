@@ -41,7 +41,7 @@ impl PixelApp {
             let mut spec = WindowSpec::new(title, size.0, size.1).app_id("pixelcommander");
             if let Some((iw, ih, rgba)) = &icon { spec = spec.icon(*iw, *ih, rgba.clone()); }
             let mut open = true;
-            ui.window(key, spec, |ui| {
+            let shown = ui.window(key, spec, |ui| {
                 let t = ui.theme().clone(); ui.fill(ui.rect, t.window);
                 open = match w {
                     Win::Lister(l) => l.draw(ui), Win::Image(i) => i.draw(ui), Win::Editor(e) => e.draw(ui),
@@ -49,7 +49,7 @@ impl PixelApp {
                     Win::Compare(c) => c.draw(ui), Win::Sync(s) => s.draw(ui, &mut actions),
                 };
             });
-            open
+            open && shown
         });
         for a in actions {
             match a {
@@ -265,10 +265,10 @@ impl ImageWin {
         if b(ui, "−", &tr("Zoom out (-)")) { self.zoom = Some(self.zoom.unwrap_or(1.0) / 1.25); }
         if b(ui, "+", &tr("Zoom in (+)")) { self.zoom = Some(self.zoom.unwrap_or(1.0) * 1.25); }
         if b(ui, "1:1", &tr("Original size (1)")) { self.zoom = Some(1.0); }
-        if b(ui, "⤢", &tr("Fit to window (0)")) { self.zoom = None; self.pan = (0.0, 0.0); }
+        if b(ui, "⊡", &tr("Fit to window (0)")) { self.zoom = None; self.pan = (0.0, 0.0); }
         if b(ui, "↺", &tr("Rotate left (L)")) { self.rot = (self.rot + 3) % 4; }
         if b(ui, "↻", &tr("Rotate right (R)")) { self.rot = (self.rot + 1) % 4; }
-        let mut copy = b(ui, "⧉", &tr("Copy image (Ctrl+C)"));
+        let mut copy = b(ui, "❐", &tr("Copy image (Ctrl+C)"));
         let body = ui.rect;
         ui.fill(body, Color::rgb(32, 32, 32));
         let key = (self.files[self.idx].clone(), self.rot);
