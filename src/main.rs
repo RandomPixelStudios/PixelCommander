@@ -19,6 +19,8 @@ mod updater;
 mod util;
 mod vfs;
 mod windows;
+#[cfg(test)]
+mod tests;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
