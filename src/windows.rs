@@ -78,7 +78,9 @@ fn close_key(ui: &mut Ui) -> bool { ui.close_requested() || ui.key(Key::Escape, 
 
 pub fn read_text(path: &str, limit: usize) -> (String, &'static str, bool) {
     let data = std::fs::read(path).unwrap_or_default();
-    let data = &data[..data.len().min(limit)];
+    let mut data = &data[..data.len().min(limit)];
+    // don't let the size limit cut a UTF-8 sequence in half (which would force the 1252 fallback)
+    if let Err(e) = std::str::from_utf8(data) && e.error_len().is_none() && data.len() - e.valid_up_to() < 4 { data = &data[..e.valid_up_to()]; }
     let crlf = data.windows(2).any(|w| w == b"\r\n");
     let (text, enc) = match std::str::from_utf8(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data)) {
         Ok(s) => (s.to_string(), "UTF-8"),
@@ -309,23 +311,33 @@ impl ImageWin {
 
 // ---------------------------------------------------------------- editor
 
-pub struct Editor { id: u64, pub path: String, buf: TextBuffer, enc: &'static str, crlf: bool, find: Option<String>, replace: Option<String>, case: bool, goto: Option<String>, msg: String, ask_close: bool }
+pub struct Editor { id: u64, pub path: String, buf: TextBuffer, enc: &'static str, crlf: bool, find: Option<String>, replace: Option<String>, case: bool, goto: Option<String>, msg: String, ask_close: bool, bom: bool }
 
 impl Editor {
     fn new(id: u64, path: &str) -> Self {
         let (text, enc, crlf) = read_text(path, usize::MAX);
+        let bom = enc == "UTF-8" && std::fs::File::open(path).and_then(|mut f| { use std::io::Read; let mut b = [0u8; 3]; f.read_exact(&mut b).map(|_| b == *b"\xef\xbb\xbf") }).unwrap_or(false);
         let mut buf = TextBuffer::new(&text);
         buf.wrap = config::b("editor_wrap"); buf.line_numbers = config::b("editor_line_numbers");
         buf.tab_width = { let t = config::i("editor_tab_width"); if t > 0 { t as usize } else { 4 } };
         buf.font = FontId::Mono;
         if config::i("editor_font_size") > 0 { buf.font_size = config::i("editor_font_size") as f32 + 3.0; }
-        Editor { id, path: path.to_string(), buf, enc, crlf, find: None, replace: None, case: false, goto: None, msg: String::new(), ask_close: false }
+        Editor { id, path: path.to_string(), buf, enc, crlf, find: None, replace: None, case: false, goto: None, msg: String::new(), ask_close: false, bom }
     }
     fn save(&mut self) -> bool {
         let mut t = self.buf.text();
         if self.crlf { t = t.replace('\n', "\r\n"); }
         let bytes = if self.enc == "UTF-8" { t.into_bytes() } else { encoding_rs::WINDOWS_1252.encode(&t).0.into_owned() };
-        match std::fs::write(&self.path, bytes) { Ok(()) => { self.buf.modified = false; self.msg = tr("Saved."); true } Err(e) => { self.msg = e.to_string(); false } }
+        let mut bytes = bytes;
+        if self.bom { let mut b = b"\xef\xbb\xbf".to_vec(); b.extend_from_slice(&bytes); bytes = b; }
+        // atomic: write a temp file beside the target, then rename over it
+        let tmp = format!("{}.pc-save", self.path);
+        let r = std::fs::write(&tmp, &bytes).and_then(|()| {
+            if let Ok(m) = std::fs::metadata(&self.path) { let _ = std::fs::set_permissions(&tmp, m.permissions()); }
+            std::fs::rename(&tmp, &self.path)
+        });
+        if r.is_err() { let _ = std::fs::remove_file(&tmp); }
+        match r { Ok(()) => { self.buf.modified = false; self.msg = tr("Saved."); true } Err(e) => { self.msg = e.to_string(); false } }
     }
     fn draw(&mut self, ui: &mut Ui) -> bool {
         let rh = ui.row_height();
@@ -402,6 +414,7 @@ impl Editor {
         let esc = (self.find.is_none() && self.goto.is_none() && ui.key(Key::Escape, Mods::NONE)) || ui.close_requested();
         match act {
             Some("save") => { self.save(); }
+            Some("reload") if self.buf.modified => { self.msg = tr("Unsaved changes – save or undo them before reloading."); }
             Some("reload") => { let p = self.path.clone(); let id = self.id; *self = Editor::new(id, &p); }
             Some("close") => { if self.buf.modified { self.ask_close = true; } else { return false; } }
             Some("undo") => self.buf.undo(), Some("redo") => self.buf.redo(), Some("cut") => self.buf.cut(), Some("copy") => self.buf.copy(),
@@ -647,19 +660,50 @@ impl MultiRename {
         let b = bot.split_h(&[Len::Px(140.0), Len::Px(140.0), Len::Fill(1.0), Len::Px(120.0)], 8.0);
         if ui.button_default(b[0], &tr("Start!")).clicked {
             let mut errs = Vec::new(); let mut undo = Vec::new();
-            for (p, n) in self.files.iter_mut().zip(names.iter()) {
+            // phase 1: decide which renames are safe. A target may only exist if it is one of the files being
+            // renamed away (swaps, rotations) or the file itself (case change); two files may not get the same name.
+            let mut jobs: Vec<(usize, String)> = Vec::new();
+            let mut taken: Vec<String> = Vec::new();
+            let fold = |s: &str| if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s.to_string() };
+            let moving: Vec<&String> = self.files.iter().zip(names.iter()).filter(|(p, n)| n.as_ref().is_ok_and(|n| *n != util::basename(p))).map(|(p, _)| p).collect();
+            for (i, (p, n)) in self.files.iter().zip(names.iter()).enumerate() {
                 let Ok(n) = n else { continue };
                 if *n == util::basename(p) { continue; }
                 let dst = util::join(&util::parent_dir(p), n);
-                if std::fs::symlink_metadata(&dst).is_ok() && dst.to_lowercase() != p.to_lowercase() { errs.push(trf!("%s exists. Overwrite?", n)); continue; }
-                match std::fs::rename(&*p, &dst) { Ok(()) => { undo.push((dst.clone(), p.clone())); *p = dst; } Err(e) => errs.push(format!("{n}: {e}")) }
+                if taken.contains(&fold(&dst)) { errs.push(trf!("%s exists. Overwrite?", n)); continue; }
+                if std::fs::symlink_metadata(&dst).is_ok() && !util::same_file(&dst, p) && !moving.iter().any(|m| util::same_file(m, &dst)) { errs.push(trf!("%s exists. Overwrite?", n)); continue; }
+                taken.push(fold(&dst)); jobs.push((i, dst));
+            }
+            // phase 2: move every file to a temporary name, phase 3: to its final name
+            let mut tmp: Vec<(usize, String, String)> = Vec::new();
+            for (k, (i, dst)) in jobs.into_iter().enumerate() {
+                let p = self.files[i].clone();
+                let t = util::join(&util::parent_dir(&p), &format!(".pc-rename-{}-{k}", std::process::id()));
+                match std::fs::rename(&p, &t) { Ok(()) => tmp.push((i, t, dst)), Err(e) => errs.push(format!("{}: {e}", util::basename(&p))) }
+            }
+            for (i, t, dst) in tmp {
+                let p = self.files[i].clone();
+                let ok = !std::path::Path::new(&dst).exists() || util::same_file(&dst, &t);
+                match if ok { std::fs::rename(&t, &dst) } else { Err(std::io::Error::other("exists")) } {
+                    Ok(()) => { undo.push((dst.clone(), p)); self.files[i] = dst; }
+                    Err(e) => { let _ = std::fs::rename(&t, &p); errs.push(format!("{}: {e}", util::basename(&dst))); }
+                }
             }
             self.undo = undo;
             self.msg = if errs.is_empty() { trf!("%d file(s) renamed.", self.undo.len()) } else { errs.join("; ") };
             actions.push(WinAction::Refresh);
         }
         if ui.button(b[1], &tr("Undo")).clicked && !self.undo.is_empty() {
-            for (from, to) in self.undo.drain(..).rev() { let _ = std::fs::rename(&from, &to); if let Some(f) = self.files.iter_mut().find(|f| **f == from) { *f = to; } }
+            // two phases as well, so undoing a swap never renames onto a file that is still there
+            let mut tmp = Vec::new();
+            for (k, (from, to)) in self.undo.drain(..).enumerate() {
+                let t = util::join(&util::parent_dir(&from), &format!(".pc-undo-{}-{k}", std::process::id()));
+                if std::fs::rename(&from, &t).is_ok() { tmp.push((from, t, to)); }
+            }
+            for (from, t, to) in tmp {
+                let back = if std::fs::symlink_metadata(&to).is_ok() { &from } else { &to };
+                if std::fs::rename(&t, back).is_ok() && let Some(f) = self.files.iter_mut().find(|f| **f == from) { *f = back.clone(); }
+            }
             self.msg = tr("Undone."); actions.push(WinAction::Refresh);
         }
         ui.label(b[2], &self.msg);
@@ -750,6 +794,8 @@ fn scan(base: &str, sub: bool) -> std::collections::BTreeMap<String, (u64, i64)>
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
             let r = if rel.is_empty() { n.clone() } else { format!("{rel}/{n}") };
+            // never descend through symlinked directories (loops, escaping the tree)
+            if e.file_type().is_ok_and(|t| t.is_symlink()) && std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()) { continue; }
             let Ok(m) = e.metadata() else { continue };
             if m.is_dir() { if sub { stack.push(r); } continue; }
             let mt = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -770,7 +816,8 @@ impl Sync {
                 (Some(_), None) => 1, (None, Some(_)) => -1,
                 (Some(x), Some(y)) => {
                     let same = if self.content && x.0 == y.0 { files_equal(&util::join(&self.left, k), &util::join(&self.right, k)) } else { x.0 == y.0 && (x.1 - y.1).abs() <= 2 };
-                    if same { 0 } else if x.1 > y.1 + 2 { 1 } else if y.1 > x.1 + 2 { -1 } else { 0 }
+                    // differing files with (nearly) the same time: the newer one cannot be told, prefer the larger
+                    if same { 0 } else if x.1 > y.1 + 2 { 1 } else if y.1 > x.1 + 2 { -1 } else if x.0 >= y.0 { 1 } else { -1 }
                 }
                 _ => 0,
             };
@@ -838,7 +885,9 @@ fn files_equal(a: &str, b: &str) -> bool {
     let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
     let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
     loop {
-        let na = fa.read(&mut ba).unwrap_or(0); let nb = fb.read(&mut bb).unwrap_or(0);
+        // fill the whole buffer (read may return short counts); a read error never counts as "equal"
+        let fill = |f: &mut std::fs::File, b: &mut [u8]| -> Option<usize> { let mut n = 0; while n < b.len() { match f.read(&mut b[n..]) { Ok(0) => break, Ok(k) => n += k, Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}, Err(_) => return None } } Some(n) };
+        let (Some(na), Some(nb)) = (fill(&mut fa, &mut ba), fill(&mut fb, &mut bb)) else { return false };
         if na != nb || ba[..na] != bb[..nb] { return false; }
         if na == 0 { return true; }
     }

@@ -432,8 +432,27 @@ pub fn split_command(s: &str) -> Vec<String> {
     shlex::split(s).unwrap_or_else(|| s.split_whitespace().map(|x| x.to_string()).collect())
 }
 
+/// True if both paths name the same existing filesystem object (also catches case-insensitive aliases).
+pub fn same_file(a: &str, b: &str) -> bool {
+    if a == b { return true; }
+    match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+        #[cfg(unix)]
+        (Ok(x), Ok(y)) => { use std::os::unix::fs::MetadataExt; x.dev() == y.dev() && x.ino() == y.ino() }
+        #[cfg(not(unix))]
+        (Ok(_), Ok(_)) => matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y),
+        _ => false,
+    }
+}
+
 pub fn shell_quote(s: &str) -> String {
-    if cfg!(windows) { return if s.contains(' ') { format!("\"{s}\"") } else { s.to_string() }; }
+    if cfg!(windows) {
+        // cmd.exe: quote anything that is not plainly safe; inside quotes only " and % stay special
+        if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "\\/:._-+~".contains(c)) { return s.to_string(); }
+        let mut q = String::from("\"");
+        for c in s.chars() { match c { '"' => q.push_str("\"\""), '%' => q.push_str("%%"), '\n' | '\r' => q.push(' '), c => q.push(c) } }
+        q.push('"');
+        return q;
+    }
     shlex::try_quote(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string())
 }
 

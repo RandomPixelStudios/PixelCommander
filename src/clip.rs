@@ -16,6 +16,7 @@ pub fn set_files(paths: &[String], cut: bool) {
 
 /// (paths, cut)
 pub fn get_files() -> (Vec<String>, bool) {
+    let from_system = pixelui::clipboard_files_cut().is_some();
     let (mut files, mut cut) = match pixelui::clipboard_files_cut() {
         Some((f, cut)) => (f.into_iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| crate::util::is_abs(p)).collect::<Vec<_>>(), cut),
         None => (Vec::new(), false),
@@ -29,7 +30,8 @@ pub fn get_files() -> (Vec<String>, bool) {
             if crate::util::is_abs(&p) { files.push(p); }
         }
     }
-    if CUT.with(|c| c.borrow().as_ref().is_some_and(|v| *v == files)) { cut = true; }
+    // the local marker only fills in for clipboards that cannot carry a cut flag (plain text)
+    if !from_system && CUT.with(|c| c.borrow().as_ref().is_some_and(|v| *v == files)) { cut = true; }
     if cut { CUT.with(|c| *c.borrow_mut() = None); }
     (files, cut)
 }

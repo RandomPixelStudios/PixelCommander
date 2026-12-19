@@ -757,5 +757,6 @@
 "No": "Não",
 "Retry": "Repetir",
 "Yes": "Sim",
-"Filter: %s (Esc clears)": "Filtro: %s (Esc limpa)"
+"Filter: %s (Esc clears)": "Filtro: %s (Esc limpa)",
+"Unsaved changes – save or undo them before reloading.": "Alterações não salvas – salve ou desfaça antes de recarregar."
 }

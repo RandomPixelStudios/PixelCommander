@@ -155,3 +155,35 @@ fn unique_name_avoids_existing_files() {
     assert_ne!(u, t.p("a.txt"));
     assert!(!Path::new(&u).exists());
 }
+
+#[test]
+fn move_skip_keeps_the_source() {
+    // directory move goes through copy+delete; a skipped conflict must not delete the source
+    let t = Tmp::new("move-skip");
+    t.write("src/d/a.txt", "new");
+    t.write("src/d/b.txt", "bee");
+    t.write("dst/d/a.txt", "old");
+    let (_, _, _) = run(copy(vec![t.p("src/d")], t.p("dst"), None, true), Answer::Skip);
+    assert_eq!(t.read("src/d/a.txt"), "new", "skipped source was deleted");
+    assert_eq!(t.read("dst/d/a.txt"), "old");
+    assert_eq!(t.read("dst/d/b.txt"), "bee");
+    assert!(!t.exists("src/d/b.txt"));
+}
+
+#[test]
+fn move_into_own_folder_keeps_the_file() {
+    let t = Tmp::new("move-self");
+    t.write("x/a.txt", "data");
+    let _ = run(copy(vec![t.p("x/a.txt")], t.p("x"), None, true), Answer::Overwrite);
+    assert_eq!(t.read("x/a.txt"), "data");
+    let _ = run(copy(vec![t.p("x/a.txt")], t.p("x"), Some("*.txt".into()), true), Answer::Overwrite);
+    assert_eq!(t.read("x/a.txt"), "data");
+}
+
+#[test]
+fn percent_decode_and_hex_do_not_panic() {
+    assert_eq!(crate::remote::percent_decode("a%C3%A4"), "aä");
+    let _ = crate::remote::percent_decode("%äb");
+    let _ = crate::remote::percent_decode("%ä");
+    assert!(pixelui::Color::from_hex("äa").is_none());
+}

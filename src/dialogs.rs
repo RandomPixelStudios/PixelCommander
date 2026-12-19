@@ -196,7 +196,7 @@ pub fn combine_files(first: &str, dest: &str) -> Result<String, String> {
     if parts.is_empty() { return Err(tr("No part files (*.001, *.002…) found.")); }
     let (mut out_name, mut expected) = (util::basename(&stem), None);
     if let Ok(t) = std::fs::read_to_string(format!("{stem}.crc")) {
-        for l in t.lines() { match l.trim().split_once('=') { Some(("filename", v)) if !v.is_empty() => out_name = v.into(), Some(("crc32", v)) => expected = Some(v.to_uppercase()), _ => {} } }
+        for l in t.lines() { match l.trim().split_once('=') { Some(("filename", v)) if !v.trim().is_empty() => { let n = util::basename(v.trim().trim_end_matches(['/', '\\'])); if !n.is_empty() && n != ".." && n != "." && !n.contains(['/', '\\']) { out_name = n; } } Some(("crc32", v)) => expected = Some(v.to_uppercase()), _ => {} } }
     }
     let target = util::join(dest, &out_name);
     if std::path::Path::new(&target).exists() { return Err(trf!("%s exists. Overwrite?", target)); }
@@ -447,7 +447,7 @@ impl PixelApp {
                         let mt = chrono::NaiveDateTime::parse_from_str(date.trim(), "%Y-%m-%d %H:%M:%S").ok().and_then(|n| n.and_local_timezone(chrono::Local).single()).map(|t| t.timestamp());
                         let mut errs = Vec::new();
                         let mut paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-                        if *recursive { let mut more = Vec::new(); for p in &paths { if std::path::Path::new(p).is_dir() { let mut st = vec![p.clone()]; while let Some(x) = st.pop() { if let Ok(rd) = std::fs::read_dir(&x) { for e in rd.flatten() { let s = e.path().to_string_lossy().into_owned(); if e.path().is_dir() { st.push(s.clone()); } more.push(s); } } } } } paths.extend(more); }
+                        if *recursive { let mut more = Vec::new(); for p in &paths { if std::path::Path::new(p).is_dir() { let mut st = vec![p.clone()]; while let Some(x) = st.pop() { if let Ok(rd) = std::fs::read_dir(&x) { for e in rd.flatten() { if e.file_type().is_ok_and(|t| t.is_symlink()) { continue; } let s = e.path().to_string_lossy().into_owned(); if e.file_type().is_ok_and(|t| t.is_dir()) { st.push(s.clone()); } more.push(s); } } } } } paths.extend(more); }
                         for p in &paths {
                             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let is_dir = std::path::Path::new(p).is_dir(); let mm = if is_dir && !*recursive || !is_dir { m } else { m | ((m & 0o444) >> 2) }; if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
                             #[cfg(windows)] { if let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
@@ -460,7 +460,7 @@ impl PixelApp {
                 }
             }
             Kind::Properties { entries, local, size, rx } => {
-                if let Some(r) = rx { if let Ok(v) = r.try_recv() { *size = Some(v); } else { ui.repaint_after(std::time::Duration::from_millis(100)); } }
+                if let Some(r) = rx { match r.try_recv() { Ok(v) => { *size = Some(v); *rx = None; } Err(std::sync::mpsc::TryRecvError::Empty) => ui.repaint_after(std::time::Duration::from_millis(100)), Err(_) => { *local = false; *rx = None; } } }
                 let e = &entries[0];
                 let mut rows: Vec<(String, String)> = Vec::new();
                 if entries.len() == 1 {

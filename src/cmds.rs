@@ -105,7 +105,7 @@ impl PixelApp {
         let res = match &p.fs {
             Fs::Local => {
                 let dst = util::join(&util::parent_dir(&e.path), &new_name);
-                if std::fs::symlink_metadata(&dst).is_ok() && dst.to_lowercase() != e.path.to_lowercase() { Err(trf!("%s exists. Overwrite?", new_name)) }
+                if std::fs::symlink_metadata(&dst).is_ok() && !util::same_file(&dst, &e.path) { Err(trf!("%s exists. Overwrite?", new_name)) }
                 else { std::fs::rename(&e.path, &dst).map_err(|x| x.to_string()) }
             }
             Fs::Remote(r) => { let dst = crate::remote::join(&crate::remote::parent(&e.path), &new_name); r.with(|c| c.rename(&e.path, &dst)) }

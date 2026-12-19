@@ -17,8 +17,8 @@ pub const UNKNOWN_HOST: &str = "UNKNOWN_HOST_KEY:";
 pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes(); let mut out = Vec::new(); let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
+        if b[i] == b'%' && i + 3 <= b.len()
+            && let Ok(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or(()) { out.push(v); i += 3; continue; }
         out.push(b[i]); i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -183,9 +183,12 @@ impl Conn {
                             }
                         }
                         if t == "cdir" || t == "pdir" || name == "." || name == ".." { continue; }
-                        let is_dir = t == "dir";
+                        // "OS.unix=slink:<target>" / "OS.unix=symlink": a link; recursive delete must not follow it
+                        let is_link = t.starts_with("os.unix=slink") || t.starts_with("os.unix=symlink");
+                        let target = is_link.then(|| t.split_once(':').map(|x| x.1.to_string()).unwrap_or_default());
+                        let is_dir = if is_link { Self::ftp_is_dir(s, &join(inner, name)) } else { t == "dir" };
                         let mode = um.unwrap_or(if is_dir { 0o755 } else { 0o644 }) | if is_dir { 0o040000 } else { 0o100000 };
-                        out.push(Entry { name: name.to_string(), is_dir, size: if is_dir { 0 } else { size }, mtime: mt, mode: Some(mode), path: join(inner, name), ..Default::default() });
+                        out.push(Entry { name: name.to_string(), is_dir, size: if is_dir { 0 } else { size }, mtime: mt, mode: Some(mode), path: join(inner, name), is_link, link_target: target, ..Default::default() });
                     },
                     Err(_) => {
                         s.cwd(inner).map_err(|e| e.to_string())?;

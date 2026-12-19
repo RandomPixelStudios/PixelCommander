@@ -227,7 +227,14 @@ impl ArchiveFs {
                     if et.is_dir() { std::fs::create_dir_all(&out).map_err(|e| e.to_string())?; continue; }
                     if let Some(p) = Path::new(&out).parent() { std::fs::create_dir_all(p).map_err(|e| e.to_string())?; }
                     if et.is_symlink() {
-                        #[cfg(unix)] if let Ok(Some(l)) = e.link_name() { let _ = std::fs::remove_file(&out); let _ = std::os::unix::fs::symlink(l, &out); }
+                        #[cfg(unix)] if let Ok(Some(l)) = e.link_name() {
+                            // only links that stay inside the extraction folder
+                            let ls = l.to_string_lossy();
+                            let resolved = util::normpath(&util::join(&util::parent_dir(&out), &ls));
+                            if l.is_absolute() || !(resolved == dest_n || resolved.starts_with(&format!("{}{}", dest_n, util::sep()))) { return Err(format!("Unsafe symbolic link in archive: {name} → {ls}")); }
+                            if std::fs::symlink_metadata(&out).is_ok_and(|m| !m.is_dir()) { let _ = std::fs::remove_file(&out); }
+                            let _ = std::os::unix::fs::symlink(l, &out);
+                        }
                         continue;
                     }
                     if !et.is_file() { continue; }

@@ -6,8 +6,9 @@ use std::{cell::RefCell, collections::HashMap};
 thread_local! { static CACHE: RefCell<HashMap<(String, u32), Option<Image>>> = RefCell::new(HashMap::new()); }
 
 pub fn render_svg(svg: &str, size: u32) -> Option<Image> {
-    let mut opt = resvg::usvg::Options::default();
-    opt.fontdb_mut().load_system_fonts();
+    // system fonts are loaded once, not per icon
+    static FONTS: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> = std::sync::OnceLock::new();
+    let opt = resvg::usvg::Options { fontdb: FONTS.get_or_init(|| { let mut db = resvg::usvg::fontdb::Database::new(); db.load_system_fonts(); std::sync::Arc::new(db) }).clone(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(svg, &opt).ok()?;
     let mut pm = resvg::tiny_skia::Pixmap::new(size, size)?;
     let s = tree.size();
@@ -101,13 +102,18 @@ pub fn load_image(path: &str, max: Option<u32>) -> Result<Image, String> {
         let s = tree.size();
         let sc = max.map(|m| m as f32 / s.width().max(s.height())).unwrap_or(1.0).min(if max.is_some() { 1e9 } else { 1.0 });
         let (w, h) = (((s.width() * sc).ceil() as u32).max(1), ((s.height() * sc).ceil() as u32).max(1));
+        if w > 16384 || h > 16384 || w as u64 * h as u64 > 1 << 27 { return Err(format!("Image too large: {w}×{h}")); }
         let mut pm = resvg::tiny_skia::Pixmap::new(w, h).ok_or("size")?;
         resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(sc, sc), &mut pm.as_mut());
         let mut rgba = pm.take();
         for px in rgba.as_chunks_mut::<4>().0 { let a = px[3] as u32; if a > 0 && a < 255 { for c in &mut px[..3] { *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8; } } }
         return Image::from_rgba(w, h, &rgba).ok_or_else(|| "image".into());
     }
-    let mut img = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())?;
+    // cap decoder memory so a hostile/huge image cannot exhaust RAM
+    let mut rd = image::ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut lim = image::Limits::default(); lim.max_alloc = Some(1 << 30); lim.max_image_width = Some(32768); lim.max_image_height = Some(32768);
+    rd.limits(lim);
+    let mut img = rd.decode().map_err(|e| e.to_string())?;
     if let Some(m) = max && (img.width() > m || img.height() > m) { img = img.thumbnail(m, m); }
     let rgba = img.to_rgba8();
     Image::from_rgba(rgba.width(), rgba.height(), rgba.as_raw()).ok_or_else(|| "image".into())

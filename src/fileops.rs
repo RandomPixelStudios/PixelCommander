@@ -121,7 +121,13 @@ impl Worker {
         while self.rx.try_recv().is_ok() {}
         self.state.lock().unwrap_or_else(|e| e.into_inner()).ask = Some(a);
         self.waker.wake();
-        let r = self.rx.recv().unwrap_or(Answer::Cancel);
+        let r = loop {
+            match self.rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(a) => break a,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Answer::Cancel,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => if self.cancel.load(Ordering::SeqCst) { break Answer::Cancel },
+            }
+        };
         self.state.lock().unwrap_or_else(|e| e.into_inner()).ask = None;
         r
     }
@@ -207,8 +213,10 @@ impl Worker {
         }
         let size = fs::metadata(src).map_err(|e| e.to_string())?.len();
         let mut fi = fs::File::open(src).map_err(|e| e.to_string())?;
-        if lexists(&dst) && !is_real_dir(&dst) { let _ = fs::remove_file(&dst); }
-        let mut fo = fs::File::create(&dst).map_err(|e| e.to_string())?;
+        if is_real_dir(&dst) { return Err(format!("Target exists as a directory: {dst}")); }
+        // write to a temp file next to the target; the existing target is only replaced on success
+        let tmp = format!("{dst}.pc-part");
+        let mut fo = fs::File::create(&tmp).map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; CHUNK];
         let mut copied = 0u64;
         let name = util::basename(src);
@@ -221,20 +229,21 @@ impl Worker {
             self.emit(line, &name, if size > 0 { (copied * 100 / size) as u32 } else { 100 }, false);
         })();
         drop(fo);
-        if r.is_err() { let _ = fs::remove_file(&dst); }
+        if r.is_err() { let _ = fs::remove_file(&tmp); }
         r?;
-        copy_stat(src, &dst);
+        copy_stat(src, &tmp);
+        if let Err(e) = fs::rename(&tmp, &dst) { let _ = fs::remove_file(&tmp); return Err(e.to_string()); }
         Ok(true)
     }
-    fn copy_link(&mut self, src: &str, dst: &str) -> R {
+    fn copy_link(&mut self, src: &str, dst: &str) -> R<bool> {
         let target = fs::read_link(src).map_err(|e| e.to_string())?;
         let mut dst = dst.to_string();
         if lexists(&dst) {
-            match self.resolve_conflict(src, &dst, None)? { Some(d) => dst = d, None => return Ok(()) }
+            match self.resolve_conflict(src, &dst, None)? { Some(d) => dst = d, None => return Ok(false) }
             if lexists(&dst) { remove_any(&dst).map_err(|e| e.to_string())?; }
         }
-        #[cfg(unix)] { std::os::unix::fs::symlink(target, &dst).map_err(|e| e.to_string()) }
-        #[cfg(windows)] { if Path::new(src).is_dir() { std::os::windows::fs::symlink_dir(target, &dst) } else { std::os::windows::fs::symlink_file(target, &dst) }.map_err(|e| e.to_string()) }
+        #[cfg(unix)] { std::os::unix::fs::symlink(target, &dst).map(|_| true).map_err(|e| e.to_string()) }
+        #[cfg(windows)] { if Path::new(src).is_dir() { std::os::windows::fs::symlink_dir(target, &dst) } else { std::os::windows::fs::symlink_file(target, &dst) }.map(|_| true).map_err(|e| e.to_string()) }
     }
     fn copy(&mut self, mut sources: Vec<String>, dest: &str, new_name: Option<String>, mask: Option<String>, mv: bool) -> R {
         let mask = mask.filter(|m| !matches!(m.trim(), "*" | "*.*" | "")).map(|m| Mask::new(&m));
@@ -245,6 +254,11 @@ impl Worker {
             for src in sources {
                 self.check()?;
                 let mut dst = util::join(dest, &new_name.clone().unwrap_or_else(|| util::basename(&src)));
+                if util::same_file(&src, &dst) {
+                    // moving onto itself: only a pure case change is meaningful, never delete anything
+                    if src != dst && fs::rename(&src, &dst).is_ok() { self.emit(&format!("{verb} {src}"), &util::basename(&src), 100, true); }
+                    continue;
+                }
                 if lexists(&dst) {
                     if is_real_dir(&dst) && is_real_dir(&src) { rest.push(src); continue; }
                     match self.resolve_conflict(&src, &dst, None)? { Some(d) => dst = d, None => continue }
@@ -257,15 +271,17 @@ impl Worker {
         }
         let items = self.plan(&sources, dest, &new_name, &mask)?;
         let mut dirs_made = Vec::new();
-        for (src, dst, kind) in &items {
+        let mut done = vec![false; items.len()];
+        for (i, (src, dst, kind)) in items.iter().enumerate() {
+            if mv && util::same_file(src, dst) { continue; }
             self.check()?;
             let line = format!("{verb} {src}\n→ {dst}");
             loop {
                 let r: R = (|| {
                     match kind {
-                        0 => { if !Path::new(dst).is_dir() { if lexists(dst) { return Err(format!("Target exists as a file: {dst}")); } fs::create_dir_all(dst).map_err(|e| e.to_string())?; } dirs_made.push((src.clone(), dst.clone())); }
-                        2 => self.copy_link(src, dst)?,
-                        _ => { self.emit(&line, &util::basename(src), 0, true); self.copy_file(src, dst, &line)?; }
+                        0 => { done[i] = true; if !Path::new(dst).is_dir() { if lexists(dst) { return Err(format!("Target exists as a file: {dst}")); } fs::create_dir_all(dst).map_err(|e| e.to_string())?; } dirs_made.push((src.clone(), dst.clone())); }
+                        2 => { done[i] = self.copy_link(src, dst)?; }
+                        _ => { self.emit(&line, &util::basename(src), 0, true); done[i] = self.copy_file(src, dst, &line)?; }
                     }
                     Ok(())
                 })();
@@ -274,8 +290,10 @@ impl Worker {
         }
         for (s, d) in dirs_made.iter().rev() { copy_stat(s, d); }
         if mv {
-            for (src, dst, kind) in items.iter().rev() {
-                if !lexists(dst) { continue; }
+            // only remove sources that were actually transferred (skipped/failed items stay put);
+            // remove_dir fails for directories that still contain skipped entries, which is intended
+            for (i, (src, dst, kind)) in items.iter().enumerate().rev() {
+                if !done[i] || !lexists(dst) || util::same_file(src, dst) { continue; }
                 let _ = if *kind == 0 { fs::remove_dir(src) } else { fs::remove_file(src) };
             }
         }
