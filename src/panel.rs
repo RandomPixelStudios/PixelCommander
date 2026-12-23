@@ -28,6 +28,8 @@ pub struct QuickSearch { pub open: bool, pub text: String, pub filter: bool, pub
 pub enum PanelEvent {
     Focus,
     Open(usize),
+    /// Enter in the folder tree: nothing to open there, but the command line may have something to run.
+    TreeEnter,
     Context(Option<usize>),
     DragStart,
     PathEntered(String),
@@ -72,7 +74,10 @@ pub struct Panel {
     pub hover_row: Option<usize>,
     /// Something is being dragged: outline the folder under the pointer.
     pub drop_hint: bool,
-    thumb_budget: usize,
+    /// Rows that fit into the full view (last frame).
+    full_rows: usize,
+    /// (cursor, unit, lines) of the last brief/thumbnail frame: the view follows the cursor only when this changes.
+    brief_seen: (usize, usize, usize),
 }
 
 fn mtime_of(p: &str) -> Option<std::time::SystemTime> { std::fs::metadata(p).and_then(|m| m.modified()).ok() }
@@ -87,7 +92,7 @@ impl Panel {
             sort_desc: false, filter_fn_pat: None, user_filter: UserFilter::All, mode: Mode::Full, table: TableState::default(), history: vec![], hist_pos: 0,
             locked: false, lock_nav: false, qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
             columns, sizes_rx: None, sizes_stop: None, last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
-            brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, thumb_budget: 0 }
+            brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, full_rows: 20, brief_seen: (0, 0, 0) }
     }
 
     // ------------------------------------------------------------ location
@@ -137,7 +142,7 @@ impl Panel {
                 self.hist_pos = self.history.len() - 1;
             }
         }
-        if let Fs::Local = self.fs { let _ = std::env::set_current_dir(&self.inner); self.dir_mtime = mtime_of(&self.inner); }
+        if let Fs::Local = self.fs { self.dir_mtime = mtime_of(&self.inner); }
         self.path_edit = None;
         self.renaming = None;
         Ok(())
@@ -155,12 +160,16 @@ impl Panel {
                 return;
             }
         let Ok(mut entries) = self.fs.list(&self.inner, config::b("show_hidden")) else { return };
-        for e in entries.iter_mut() { if let Some(s) = sizes.iter().find(|x| x.0 == e.name) { e.dir_size = Some(s.1); } }
+        if !sizes.is_empty() { let sizes: std::collections::HashMap<String, u64> = sizes.into_iter().collect(); for e in entries.iter_mut() { e.dir_size = sizes.get(&e.name).copied(); } }
         self.all = entries;
-        let names: HashSet<String> = self.all.iter().map(|e| e.name.clone()).collect();
-        self.marked.retain(|m| names.contains(m));
+        if !self.marked.is_empty() { let names: HashSet<&str> = self.all.iter().map(|e| e.name.as_str()).collect(); self.marked.retain(|m| names.contains(m.as_str())); }
         self.apply();
-        match name { Some(n) if self.row_of(&n).is_some() => self.select_name(&n), _ => self.select_row(row.min(self.entries.len().saturating_sub(1))) }
+        match name.and_then(|n| self.row_of(&n)) {
+            // nothing moved: leave the scroll position alone, the user may be looking at another part of the list
+            Some(r) if r == row => self.table.cursor = r,
+            Some(r) => self.select_row(r),
+            None => self.select_row(row.min(self.entries.len().saturating_sub(1))),
+        }
         if let Fs::Local = self.fs { self.dir_mtime = mtime_of(&self.inner); }
     }
 
@@ -182,9 +191,15 @@ impl Panel {
             Fs::Results(_) => Ok(()),
         }
     }
-    pub fn go_back(&mut self) -> Result<(), String> { if self.hist_pos > 0 { self.hist_pos -= 1; let l = self.history[self.hist_pos].clone(); self.set_location(&l, None, false, false) } else { Ok(()) } }
-    pub fn go_forward(&mut self) -> Result<(), String> { if self.hist_pos + 1 < self.history.len() { self.hist_pos += 1; let l = self.history[self.hist_pos].clone(); self.set_location(&l, None, false, false) } else { Ok(()) } }
-    pub fn hist_jump(&mut self, i: usize) -> Result<(), String> { if i < self.history.len() { self.hist_pos = i; let l = self.history[i].clone(); self.set_location(&l, None, false, false) } else { Ok(()) } }
+    pub fn go_back(&mut self) -> Result<(), String> { if self.hist_pos > 0 { self.hist_jump(self.hist_pos - 1) } else { Ok(()) } }
+    pub fn go_forward(&mut self) -> Result<(), String> { self.hist_jump(self.hist_pos + 1) }
+    pub fn hist_jump(&mut self, i: usize) -> Result<(), String> {
+        let Some(l) = self.history.get(i).cloned() else { return Ok(()) };
+        // the position only moves if the folder still exists
+        self.set_location(&l, None, false, false)?;
+        self.hist_pos = i;
+        Ok(())
+    }
 
     // ------------------------------------------------------------ model
     pub fn apply(&mut self) {
@@ -202,25 +217,40 @@ impl Panel {
         if self.table.cursor >= self.entries.len() { self.table.cursor = self.entries.len().saturating_sub(1); }
     }
 
-    fn sort_list(&self, ents: &mut [Entry]) {
-        let col = self.sort_col; let rev = self.sort_desc;
-        let cmp = |a: &Entry, b: &Entry, c: usize| -> std::cmp::Ordering {
-            let n = util::natural_cmp(&a.name, &b.name);
-            match c {
-                COL_EXT => { let (ba, xa) = util::split_ext(&a.name, a.is_dir); let (bb, xb) = util::split_ext(&b.name, b.is_dir); xa.to_lowercase().cmp(&xb.to_lowercase()).then(util::natural_cmp(ba, bb)) }
-                COL_SIZE => { let s = |e: &Entry| if e.is_dir { e.dir_size.map(|x| x as i128).unwrap_or(-1) } else { e.size as i128 }; s(a).cmp(&s(b)).then(n) }
-                COL_DATE => a.mtime.unwrap_or(0).cmp(&b.mtime.unwrap_or(0)).then(n),
-                COL_ATTR => a.mode.unwrap_or(0).cmp(&b.mode.unwrap_or(0)).then(n),
-                _ => n,
-            }
+    fn sort_list(&self, ents: &mut Vec<Entry>) {
+        use std::cmp::Ordering;
+        struct Keys { ext: String, stem: String }
+        let (col, rev) = (self.sort_col, self.sort_desc);
+        let ns = util::NameSort::new();
+        let dirs_first = config::b("dirs_first");
+        // one key per entry instead of new strings for every comparison
+        let keys: Vec<Keys> = ents.iter().map(|e| {
+            let (stem, ext) = util::split_ext(&e.name, e.is_dir);
+            Keys { ext: ns.key(ext), stem: ns.key(stem) }
+        }).collect();
+        let size = |e: &Entry| if e.is_dir { e.dir_size.map(|x| x as i128).unwrap_or(-1) } else { e.size as i128 };
+        // the name without its extension first ("a.txt" before "a b.txt"), the exact name last so that the order never depends on the disk
+        let by_name = |a: usize, b: usize| ns.cmp(&keys[a].stem, &keys[b].stem).then_with(|| ns.cmp(&keys[a].ext, &keys[b].ext)).then_with(|| ents[a].name.cmp(&ents[b].name));
+        let cmp = |a: usize, b: usize, c: usize| -> Ordering {
+            let (ea, eb) = (&ents[a], &ents[b]);
+            let by = match c {
+                COL_EXT => keys[a].ext.cmp(&keys[b].ext),
+                COL_SIZE => size(ea).cmp(&size(eb)),
+                COL_DATE => ea.mtime.unwrap_or(0).cmp(&eb.mtime.unwrap_or(0)),
+                COL_ATTR => ea.mode.unwrap_or(0).cmp(&eb.mode.unwrap_or(0)),
+                _ => Ordering::Equal,
+            };
+            by.then_with(|| by_name(a, b))
         };
-        if config::b("dirs_first") {
-            let dir_by_col = matches!(col, COL_NAME | COL_DATE | COL_SIZE);
-            ents.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| {
-                if a.is_dir { let o = cmp(a, b, if dir_by_col { col } else { COL_NAME }); if dir_by_col && rev { o.reverse() } else { o } }
-                else { let o = cmp(a, b, col); if rev { o.reverse() } else { o } }
-            }));
-        } else { ents.sort_by(|a, b| { let o = cmp(a, b, col); if rev { o.reverse() } else { o } }); }
+        let dir_by_col = matches!(col, COL_NAME | COL_DATE | COL_SIZE);
+        let flip = |o: Ordering, r: bool| if r { o.reverse() } else { o };
+        let mut order: Vec<usize> = (0..ents.len()).collect();
+        order.sort_by(|&a, &b| {
+            if !dirs_first { return flip(cmp(a, b, col), rev); }
+            ents[b].is_dir.cmp(&ents[a].is_dir).then_with(|| if ents[a].is_dir && !dir_by_col { cmp(a, b, COL_NAME) } else { flip(cmp(a, b, col), rev) })
+        });
+        let sorted = order.into_iter().map(|i| std::mem::take(&mut ents[i])).collect();
+        *ents = sorted;
     }
 
     pub fn sort_by(&mut self, col: usize, toggle: bool) {
@@ -238,9 +268,20 @@ impl Panel {
     }
     pub fn current(&self) -> Option<&Entry> { self.entries.get(self.table.cursor) }
     pub fn row_of(&self, name: &str) -> Option<usize> { self.entries.iter().position(|e| e.name == name) }
-    pub fn select_row(&mut self, r: usize) { self.table.cursor = r.min(self.entries.len().saturating_sub(1)); self.table.ensure_visible(self.visible_rows()); }
+    pub fn select_row(&mut self, r: usize) { self.table.cursor = r.min(self.entries.len().saturating_sub(1)); self.show_cursor(); }
     pub fn select_name(&mut self, n: &str) { if let Some(r) = self.row_of(n) { self.select_row(r); } }
-    fn visible_rows(&self) -> usize { if matches!(self.mode, Mode::Full) { 20 } else { (self.brief_rows * self.brief_cols).max(1) } }
+    /// Scroll so that the cursor is visible. `table.scroll` counts rows in the full view, columns in the brief view
+    /// and lines of pictures in the thumbnail view.
+    fn show_cursor(&mut self) {
+        match self.mode {
+            Mode::Full | Mode::Tree => self.table.ensure_visible(self.full_rows),
+            Mode::Brief | Mode::Thumbs => {
+                let (unit, lines) = if self.mode == Mode::Thumbs { (self.brief_cols, self.brief_rows) } else { (self.brief_rows, self.brief_cols) };
+                let line = self.table.cursor / unit.max(1);
+                self.table.scroll = self.table.scroll.clamp((line + 1).saturating_sub(lines.max(1)), line);
+            }
+        }
+    }
 
     /// Marked entries, or the one under the cursor.
     pub fn selected(&self, allow_up: bool) -> Vec<Entry> {
@@ -281,7 +322,7 @@ impl Panel {
         let (mut size, mut msize, mut files, mut dirs, mut mf, mut md) = (0, 0, 0, 0, 0, 0);
         for e in self.entries.iter().filter(|e| !e.is_up()) {
             let s = if e.is_dir { e.dir_size.unwrap_or(0) } else { e.size };
-            let m = self.marked.contains(&e.name);
+            let m = !self.marked.is_empty() && self.marked.contains(&e.name);
             size += s; if m { msize += s; }
             if e.is_dir { dirs += 1; if m { md += 1; } } else { files += 1; if m { mf += 1; } }
         }
@@ -334,8 +375,9 @@ impl Panel {
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         if let Some(rx) = &self.sizes_rx {
-            while let Ok((n, s)) = rx.try_recv() {
-                for e in self.all.iter_mut().chain(self.entries.iter_mut()) { if e.name == n && e.is_dir { e.dir_size = Some(s); } }
+            let new: std::collections::HashMap<String, u64> = rx.try_iter().collect();
+            if !new.is_empty() {
+                for e in self.all.iter_mut().chain(self.entries.iter_mut()) { if e.is_dir && let Some(s) = new.get(&e.name) { e.dir_size = Some(*s); } }
                 changed = true;
             }
         }
@@ -401,7 +443,7 @@ impl Panel {
     }
     pub fn close_quick(&mut self, clear_filter: bool) { self.qs.open = false; if clear_filter { self.clear_quick_filter(); } }
 
-    pub fn set_mode(&mut self, m: Mode) { self.mode = m; self.table.ensure_visible(self.visible_rows()); }
+    pub fn set_mode(&mut self, m: Mode) { if self.mode != m { self.mode = m; self.table.scroll = 0; self.brief_seen = (0, 0, 0); } self.show_cursor(); }
 
     // ------------------------------------------------------------ drawing
     /// Draw the panel (path bar, list, quick search, status line).
@@ -496,7 +538,7 @@ impl Panel {
 
     fn entry_colors(&self, ui: &Ui, e: &Entry, sel: bool) -> (Color, FontId) {
         let t = ui.theme();
-        let custom = |k: &str| Color::from_hex(&config::s(k));
+        let custom = |k: &str| config::with(|c| c.get(k).as_str().and_then(Color::from_hex));
         let marked = self.marked.contains(&e.name);
         let c = if marked { custom("color_mark").unwrap_or(Color::rgb(220, 0, 0)) }
             else if sel { custom("color_cursor_text").unwrap_or(t.highlighted_text) }
@@ -540,7 +582,7 @@ impl Panel {
         let idx: Vec<usize> = (0..5).filter(|i| flags[*i]).collect();
         let mut cols: Vec<Column> = idx.iter().map(|i| self.columns[*i].clone()).collect();
         let rh = ui.row_height();
-        let sort_vis = idx.iter().position(|i| *i == self.sort_col).map(|p| (p, !self.sort_desc));
+        let sort_vis = idx.iter().position(|i| *i == self.sort_col).map(|p| (p, self.sort_desc));
         let opts = TableOpts { header: true, row_height: rh, focused, show_cursor: true, alt_rows: config::b("alt_rows"), grid: false, sort: sort_vis, keyboard: focused };
         let entries = &self.entries;
         let me = &*self;
@@ -575,6 +617,7 @@ impl Panel {
         let mut table = self.table.clone();
         let resp = ui.table(self.id.with("full"), r, &mut cols, self.entries.len(), &mut table, &opts, &mut cell);
         self.table = table;
+        self.full_rows = resp.rows_visible.max(1);
         if resp.columns_changed { for (j, i) in idx.iter().enumerate() { self.columns[*i].width = cols[j].width; } }
         if resp.header_clicked.is_some() {
             let vis = resp.header_clicked.unwrap();
@@ -645,10 +688,11 @@ impl Panel {
         }
         // scrolling: table.scroll is the first visible column (brief) / row (thumbs)
         let (unit, per) = if thumbs { (cols, rows) } else { (rows, cols) };
-        let cur_line = self.table.cursor / unit;
-        if cur_line < self.table.scroll { self.table.scroll = cur_line; }
-        if cur_line >= self.table.scroll + per { self.table.scroll = cur_line + 1 - per; }
+        // follow the cursor when it moved or the layout changed, otherwise the wheel could not scroll away from it
+        let seen = (self.table.cursor, unit, per);
+        if seen != self.brief_seen { self.brief_seen = seen; self.show_cursor(); }
         let lines = n.div_ceil(unit);
+        self.table.scroll = self.table.scroll.min(lines.saturating_sub(per));
         let (wx, wy) = ui.take_wheel(r);
         let wheel = if thumbs { wy } else if wx != 0.0 { wx } else { wy };
         if wheel != 0.0 { let d = if wheel > 0.0 { -1 } else { 1 } * if thumbs { 1 } else { 1 }; self.table.scroll = (self.table.scroll as i64 + d).clamp(0, lines.saturating_sub(per) as i64) as usize; }
@@ -678,7 +722,6 @@ impl Panel {
         if let Some(i) = tr_.clicked && (tr_.mods.ctrl || tr_.mods.shift) { self.table.cursor = i; }
         let _ = prev_cursor;
         // paint
-        self.thumb_budget = 6;
         let isz = if thumbs { 88 } else { (ch - 4.0).max(12.0) as u32 };
         for vi in 0..rows * cols {
             let (cx, cy) = if thumbs { (vi % cols, vi / cols) } else { (vi / rows, vi % rows) };
@@ -693,7 +736,7 @@ impl Panel {
             }
             let (c, font) = self.entry_colors(ui, &e, sel && focused);
             if thumbs {
-                let img = if icons::is_image(&e.name) && !e.is_dir && self.fs.is_local() { self.thumb(&e.path, ui) } else { None }.or_else(|| self.icon_for(&e, 64));
+                let img = if icons::is_image(&e.name) && !e.is_dir && self.fs.is_local() { icons::thumb(&e.path, e.mtime, ui).flatten() } else { None }.or_else(|| self.icon_for(&e, 64));
                 if let Some(img) = img {
                     let (w, h) = img.fit(isz as f32, isz as f32, 1.0);
                     ui.image(Rect::new(cell.x + (cell.w - w) / 2.0, cell.y + 4.0 + (isz as f32 - h) / 2.0, w, h), &img);
@@ -707,7 +750,6 @@ impl Panel {
                 ui.text_in(x, &s, font, fs, c, 0.0);
             }
         }
-        if self.thumb_budget == 0 { ui.repaint_after(Duration::from_millis(16)); }
         // inline rename
         if let Some((name, mut text)) = self.renaming.take()
             && let Some(i) = self.row_of(&name) {
@@ -716,16 +758,6 @@ impl Panel {
                 let er = Rect::new(area.x + cx as f32 * cw + if thumbs { 0.0 } else { isz as f32 + 6.0 }, area.y + cy as f32 * ch + if thumbs { isz as f32 + 4.0 } else { 0.0 }, cw.max(160.0), ui.row_height());
                 self.rename_editor(ui, er, name, &mut text, ev);
             }
-    }
-
-    fn thumb(&mut self, path: &str, ui: &mut Ui) -> Option<Image> {
-        thread_local! { static THUMBS: std::cell::RefCell<std::collections::HashMap<String, Option<Image>>> = Default::default(); }
-        if let Some(v) = THUMBS.with(|t| t.borrow().get(path).cloned()) { return v; }
-        if self.thumb_budget == 0 { ui.repaint_after(Duration::from_millis(16)); return None; }
-        self.thumb_budget -= 1;
-        let img = icons::load_image(path, Some(176)).ok();
-        THUMBS.with(|t| { let mut t = t.borrow_mut(); if t.len() > 2000 { t.clear(); } t.insert(path.to_string(), img.clone()); });
-        img
     }
 
     fn draw_tree(&mut self, ui: &mut Ui, r: Rect, focused: bool, ev: &mut Vec<PanelEvent>) {
@@ -740,10 +772,7 @@ impl Panel {
             let is_open = open.contains(p);
             out.push((p.to_string(), depth, is_open));
             if !is_open || out.len() > 5000 { return; }
-            let mut subs: Vec<String> = std::fs::read_dir(p).map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| hidden || !n.starts_with('.')).collect()).unwrap_or_default();
-            subs.sort_by(|a, b| crate::util::natural_cmp(a, b));
-            for s in subs { walk(&crate::util::join(p, &s), depth + 1, open, hidden, out); }
+            for s in subfolders(p, hidden).iter() { walk(&crate::util::join(p, s), depth + 1, open, hidden, out); }
         }
         walk(&root, 0, &self.tree_open, show_hidden, &mut rows);
         if let Some(i) = rows.iter().position(|x| x.0 == self.inner) && self.tree_state.cursor != i && !ui.any_active() { self.tree_state.cursor = i; self.tree_state.ensure_visible(((r.h / ui.row_height()) as usize).max(1)); }
@@ -774,8 +803,29 @@ impl Panel {
         }
         if (resp.cursor_moved || resp.clicked.is_some())
             && let Some(x) = rows.get(self.tree_state.cursor) && x.0 != self.inner { let p = x.0.clone(); if let Err(e) = self.set_location(&p, None, true, false) { ev.push(PanelEvent::Error(e)); } }
+        if resp.activated.is_some() { ev.push(PanelEvent::TreeEnter); }
         if let Some(r) = resp.right_clicked { let _ = r; ev.push(PanelEvent::Context(None)); }
     }
+}
+
+/// Names of the folders in `dir`, sorted. Kept for two seconds: the tree asks for all open folders in every frame.
+fn subfolders(dir: &str, hidden: bool) -> std::rc::Rc<Vec<String>> {
+    type Known = std::collections::HashMap<(String, bool), (Instant, std::rc::Rc<Vec<String>>)>;
+    thread_local! { static CACHE: std::cell::RefCell<Known> = Default::default(); }
+    let key = (dir.to_string(), hidden);
+    if let Some(v) = CACHE.with(|c| c.borrow().get(&key).filter(|x| x.0.elapsed() < Duration::from_secs(2)).map(|x| x.1.clone())) { return v; }
+    let ns = util::NameSort::new();
+    let mut subs: Vec<(String, String)> = std::fs::read_dir(dir).map(|rd| rd.flatten().filter_map(|e| {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !hidden && n.starts_with('.') { return None; }
+        // only links need another call
+        let t = e.file_type().ok()?;
+        (t.is_dir() || (t.is_symlink() && e.path().is_dir())).then(|| (ns.key(&n), n))
+    }).collect()).unwrap_or_default();
+    subs.sort_by(|a, b| ns.cmp(&a.0, &b.0));
+    let v = std::rc::Rc::new(subs.into_iter().map(|x| x.1).collect::<Vec<_>>());
+    CACHE.with(|c| { let mut c = c.borrow_mut(); if c.len() > 500 { c.clear(); } c.insert(key, (Instant::now(), v.clone())); });
+    v
 }
 
 pub fn quick_match(e: &Entry, pat: &str, kind: &str) -> bool {

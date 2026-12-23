@@ -18,6 +18,8 @@ impl Windows {
         if self.list.iter().any(|w| matches!(w, Win::Editor(e) if e.path == path)) { return; }
         let id = self.id(); self.list.push(Win::Editor(Editor::new(id, path)));
     }
+    /// Files with unsaved changes.
+    pub fn unsaved(&self) -> Vec<String> { self.list.iter().filter_map(|w| match w { Win::Editor(e) if e.buf.modified => Some(e.path.clone()), _ => None }).collect() }
     pub fn open_search(&mut self, start: &str) { let id = self.id(); self.list.push(Win::Search(Search::new(id, start))); }
     pub fn open_multirename(&mut self, files: Vec<String>) { let id = self.id(); self.list.push(Win::Rename(MultiRename::new(id, files))); }
     pub fn open_compare(&mut self, a: &str, b: &str) { let id = self.id(); self.list.push(Win::Compare(Compare::new(id, a, b))); }
@@ -26,6 +28,7 @@ impl Windows {
 
 impl PixelApp {
     pub fn draw_windows(&mut self, ui: &mut Ui) {
+        if self.win.list.is_empty() { return; }
         let mut actions = Vec::new();
         let icon = icons::app_icon();
         self.win.list.retain_mut(|w| {
@@ -77,23 +80,33 @@ fn close_key(ui: &mut Ui) -> bool { ui.close_requested() || ui.key(Key::Escape, 
 // ---------------------------------------------------------------- text helpers
 
 pub fn read_text(path: &str, limit: usize) -> (String, &'static str, bool) {
-    let data = std::fs::read(path).unwrap_or_default();
-    let mut data = &data[..data.len().min(limit)];
+    read_text_checked(path, limit).unwrap_or_else(|_| (String::new(), "UTF-8", false))
+}
+
+/// Like [`read_text`] but tells when the file cannot be read.
+pub fn read_text_checked(path: &str, limit: usize) -> std::io::Result<(String, &'static str, bool)> {
+    use std::io::Read;
+    let f = std::fs::File::open(path)?;
+    let mut data = Vec::with_capacity(f.metadata().map_or(0, |m| m.len()).min(limit as u64).min(1 << 30) as usize);
+    f.take(limit as u64).read_to_end(&mut data)?;
+    let mut data = &data[..];
     // don't let the size limit cut a UTF-8 sequence in half (which would force the 1252 fallback)
-    if let Err(e) = std::str::from_utf8(data) && e.error_len().is_none() && data.len() - e.valid_up_to() < 4 { data = &data[..e.valid_up_to()]; }
+    if data.len() == limit && let Err(e) = std::str::from_utf8(data) && e.error_len().is_none() && data.len() - e.valid_up_to() < 4 { data = &data[..e.valid_up_to()]; }
     let crlf = data.windows(2).any(|w| w == b"\r\n");
     let (text, enc) = match std::str::from_utf8(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data)) {
         Ok(s) => (s.to_string(), "UTF-8"),
         Err(_) => { let (c, _, _) = encoding_rs::WINDOWS_1252.decode(data); (c.into_owned(), "Windows-1252") }
     };
-    (text.replace("\r\n", "\n"), enc, crlf)
+    Ok((if crlf { text.replace("\r\n", "\n") } else { text }, enc, crlf))
 }
 
 pub fn hexdump(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len() * 4);
+    let mut out = String::with_capacity(data.len() * 5 + 80);
     for (i, chunk) in data.chunks(16).enumerate() {
-        out += &format!("{:08X}  ", i * 16);
-        for j in 0..16 { if j < chunk.len() { out += &format!("{:02X} ", chunk[j]); } else { out += "   "; } if j == 7 { out.push(' '); } }
+        use std::fmt::Write;
+        let _ = write!(out, "{:08X}  ", i * 16);
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        for j in 0..16 { if let Some(b) = chunk.get(j) { out.push(HEX[(b >> 4) as usize] as char); out.push(HEX[(b & 15) as usize] as char); out.push(' '); } else { out += "   "; } if j == 7 { out.push(' '); } }
         out += " ";
         for b in chunk { out.push(if (32..127).contains(b) { *b as char } else { '.' }); }
         out.push('\n');
@@ -152,7 +165,7 @@ impl Lister {
         self.buf.wrap = self.mode == 0 && config::b("lister_wrap");
         self.buf.line_numbers = false;
         if self.mode == 1 { self.buf.font = FontId::Mono; }
-        if config::i("editor_font_size") > 0 { self.buf.font_size = config::i("editor_font_size") as f32 + 3.0; }
+        if config::i("editor_font_size") > 0 { self.buf.font_size = config::i("editor_font_size").min(60) as f32 + 3.0; }
     }
     fn draw(&mut self, ui: &mut Ui) -> bool {
         let rh = ui.row_height();
@@ -236,21 +249,20 @@ impl ImageWin {
         let idx = files.iter().position(|f| f == path).unwrap_or(0);
         ImageWin { id, files, idx, img: None, zoom: None, rot: 0, pan: (0.0, 0.0) }
     }
+    fn turned(&self) -> Option<image::RgbaImage> {
+        use image::imageops::{rotate90, rotate180, rotate270};
+        let i = icons::open_rgba(&self.files[self.idx])?;
+        Some(match self.rot { 0 => i, 1 => rotate90(&i), 2 => rotate180(&i), _ => rotate270(&i) })
+    }
     fn rotated(&self) -> Option<Image> {
         let Some(Ok(img)) = &self.img else { return None };
         if self.rot == 0 { return Some(img.clone()); }
-        let p = image::load_from_memory(&[]).ok();
-        let _ = p;
-        let path = &self.files[self.idx];
-        let i = image::open(path).ok()?;
-        let i = match self.rot { 1 => i.rotate90(), 2 => i.rotate180(), _ => i.rotate270() }.to_rgba8();
+        let i = self.turned()?;
         Image::from_rgba(i.width(), i.height(), i.as_raw())
     }
     /// Copies the shown image (with rotation) to the clipboard.
     fn copy_image(&self) {
-        let path = &self.files[self.idx];
-        let Ok(i) = image::open(path) else { return };
-        let i = match self.rot { 0 => i, 1 => i.rotate90(), 2 => i.rotate180(), _ => i.rotate270() }.to_rgba8();
+        let Some(i) = self.turned() else { return };
         pixelui::set_clipboard_image(i.width(), i.height(), i.as_raw());
     }
     fn draw(&mut self, ui: &mut Ui) -> bool {
@@ -311,31 +323,53 @@ impl ImageWin {
 
 // ---------------------------------------------------------------- editor
 
-pub struct Editor { id: u64, pub path: String, buf: TextBuffer, enc: &'static str, crlf: bool, find: Option<String>, replace: Option<String>, case: bool, goto: Option<String>, msg: String, ask_close: bool, bom: bool }
+pub struct Editor { id: u64, pub path: String, buf: TextBuffer, enc: &'static str, crlf: bool, find: Option<String>, replace: Option<String>, case: bool, goto: Option<String>, msg: String, ask_close: bool, bom: bool,
+    /// The file exists but could not be read: saving would replace it with an empty one.
+    unreadable: bool }
 
 impl Editor {
     fn new(id: u64, path: &str) -> Self {
-        let (text, enc, crlf) = read_text(path, usize::MAX);
+        let (mut msg, mut unreadable) = (String::new(), false);
+        let (text, enc, crlf) = match read_text_checked(path, usize::MAX) {
+            Ok(t) => t,
+            Err(e) => { if e.kind() != std::io::ErrorKind::NotFound { unreadable = true; msg = e.to_string(); } (String::new(), "UTF-8", cfg!(windows)) }
+        };
         let bom = enc == "UTF-8" && std::fs::File::open(path).and_then(|mut f| { use std::io::Read; let mut b = [0u8; 3]; f.read_exact(&mut b).map(|_| b == *b"\xef\xbb\xbf") }).unwrap_or(false);
         let mut buf = TextBuffer::new(&text);
         buf.wrap = config::b("editor_wrap"); buf.line_numbers = config::b("editor_line_numbers");
-        buf.tab_width = { let t = config::i("editor_tab_width"); if t > 0 { t as usize } else { 4 } };
-        buf.font = FontId::Mono;
-        if config::i("editor_font_size") > 0 { buf.font_size = config::i("editor_font_size") as f32 + 3.0; }
-        Editor { id, path: path.to_string(), buf, enc, crlf, find: None, replace: None, case: false, goto: None, msg: String::new(), ask_close: false, bom }
+        buf.tab_width = { let t = config::i("editor_tab_width"); if t > 0 { t.min(32) as usize } else { 4 } };
+        buf.font = FontId::Mono; buf.read_only = unreadable;
+        if config::i("editor_font_size") > 0 { buf.font_size = config::i("editor_font_size").min(60) as f32 + 3.0; }
+        Editor { id, path: path.to_string(), buf, enc, crlf, find: None, replace: None, case: false, goto: None, msg, ask_close: false, bom, unreadable }
     }
     fn save(&mut self) -> bool {
+        if self.unreadable { return false; }
         let mut t = self.buf.text();
         if self.crlf { t = t.replace('\n', "\r\n"); }
-        let bytes = if self.enc == "UTF-8" { t.into_bytes() } else { encoding_rs::WINDOWS_1252.encode(&t).0.into_owned() };
-        let mut bytes = bytes;
-        if self.bom { let mut b = b"\xef\xbb\xbf".to_vec(); b.extend_from_slice(&bytes); bytes = b; }
+        if self.enc != "UTF-8" {
+            let (b, _, lost) = encoding_rs::WINDOWS_1252.encode(&t);
+            // characters this encoding does not have would become "&#8364;": save as UTF-8 instead
+            if lost { self.enc = "UTF-8"; } else { return self.write(&b); }
+        }
+        let mut bytes = if self.bom { b"\xef\xbb\xbf".to_vec() } else { Vec::new() };
+        bytes.extend_from_slice(t.as_bytes());
+        self.write(&bytes)
+    }
+    fn write(&mut self, bytes: &[u8]) -> bool {
+        // a link stays a link: write the file it points to
+        let path = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone().into());
         // atomic: write a temp file beside the target, then rename over it
-        let tmp = format!("{}.pc-save", self.path);
-        let r = std::fs::write(&tmp, &bytes).and_then(|()| {
-            if let Ok(m) = std::fs::metadata(&self.path) { let _ = std::fs::set_permissions(&tmp, m.permissions()); }
-            std::fs::rename(&tmp, &self.path)
-        });
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(".pc-save");
+        let r = match std::fs::write(&tmp, bytes) {
+            Ok(()) => {
+                if let Ok(m) = std::fs::metadata(&path) { let _ = std::fs::set_permissions(&tmp, m.permissions()); }
+                std::fs::rename(&tmp, &path)
+            }
+            // no new files allowed in this folder, but maybe changing this one
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && path.exists() => std::fs::write(&path, bytes),
+            Err(e) => Err(e),
+        };
         if r.is_err() { let _ = std::fs::remove_file(&tmp); }
         match r { Ok(()) => { self.buf.modified = false; self.msg = tr("Saved."); true } Err(e) => { self.msg = e.to_string(); false } }
     }
@@ -450,13 +484,28 @@ impl Search {
         config::push_history("search_history", &self.mask, 30); config::save();
         let mask = util::Mask::new(&self.mask);
         let (dir, text, case, regex, subdirs, hidden) = (util::expand_user(&self.dir), self.text.clone(), self.case, self.regex, self.subdirs, self.hidden);
-        let re = if text.is_empty() { None } else if regex { match regex::RegexBuilder::new(&text).case_insensitive(!case).build() { Ok(r) => Some(r), Err(e) => { self.status = e.to_string(); return; } } }
-            else { regex::RegexBuilder::new(&regex::escape(&text)).case_insensitive(!case).build().ok() };
+        let re = if text.is_empty() { None } else if regex { match regex::bytes::RegexBuilder::new(&text).case_insensitive(!case).build() { Ok(r) => Some(r), Err(e) => { self.status = e.to_string(); return; } } }
+            else { regex::bytes::RegexBuilder::new(&regex::escape(&text)).case_insensitive(!case).build().ok() };
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
         std::thread::spawn(move || {
-            let mut n = 0;
+            let n = std::sync::atomic::AtomicUsize::new(0);
+            // file contents are searched by several threads while this one walks through the folders
+            let workers = if re.is_some() { std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 6) } else { 0 };
+            let (jobs, queue) = mpsc::sync_channel::<String>(1024);
+            let queue = std::sync::Mutex::new(queue);
+            std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let (tx, re, n, queue, st) = (tx.clone(), re.as_ref().unwrap(), &n, &queue, &st);
+                scope.spawn(move || {
+                    let mut buf = Vec::new();
+                    loop {
+                        let Ok(p) = queue.lock().unwrap_or_else(|e| e.into_inner()).recv() else { return };
+                        if !st.load(Ordering::Relaxed) && file_matches(&p, re, &mut buf, st) { n.fetch_add(1, Ordering::Relaxed); let _ = tx.send(SMsg::Found(p)); }
+                    }
+                });
+            }
             let mut stack = vec![dir];
             let mut last = std::time::Instant::now();
             while let Some(d) = stack.pop() {
@@ -473,17 +522,14 @@ impl Search {
                     let is_dir = ft.is_some_and(|f| f.is_dir());
                     if is_dir && subdirs { stack.push(p.clone()); }
                     if !mask.matches(&name, is_dir) || (is_dir && !mask.include.iter().any(|x| x.0 != "*") && re.is_some()) { continue; }
-                    if let Some(re) = &re {
-                        if is_dir { continue; }
-                        let Ok(data) = std::fs::read(&p) else { continue };
-                        let s = String::from_utf8_lossy(&data);
-                        if !re.is_match(&s) { continue; }
-                    }
-                    n += 1;
+                    if re.is_some() { if !is_dir { let _ = jobs.send(p); } continue; }
+                    n.fetch_add(1, Ordering::Relaxed);
                     if tx.send(SMsg::Found(p)).is_err() { return; }
                 }
             }
-            let _ = tx.send(SMsg::Done(n));
+            drop(jobs);
+            });
+            let _ = tx.send(SMsg::Done(n.into_inner()));
         });
         self.running = Some((rx, stop));
         self.status = tr("Searching…");
@@ -494,7 +540,7 @@ impl Search {
         if let Some((rx, _)) = &self.running {
             let mut done = None;
             while let Ok(m) = rx.try_recv() { match m { SMsg::Found(p) => self.results.push(p), SMsg::Dir(d) => self.status = d, SMsg::Done(n) => done = Some(n) } }
-            if let Some(n) = done { self.running = None; self.status = trf!("%d file(s) found.", n); } else { ui.repaint_after(Duration::from_millis(80)); }
+            if let Some(n) = done { if !self.text.is_empty() { self.results.sort(); } self.running = None; self.status = trf!("%d file(s) found.", n); } else { ui.repaint_after(Duration::from_millis(80)); }
         }
         ui.rect = ui.rect.shrink(8.0);
         let lw = 160.0;
@@ -536,6 +582,25 @@ impl Search {
     }
 }
 
+/// Does the file contain the text? Read in blocks so that huge files do not fill the memory.
+fn file_matches(path: &str, re: &regex::bytes::Regex, buf: &mut Vec<u8>, stop: &AtomicBool) -> bool {
+    use std::io::Read;
+    const BLOCK: usize = 8 << 20;
+    const OVERLAP: usize = 64 << 10;
+    // a named pipe or device would never end
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) { return false; }
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    buf.clear();
+    loop {
+        let Ok(n) = f.by_ref().take(BLOCK as u64).read_to_end(buf) else { return false };
+        if re.is_match(buf) { return true; }
+        if n < BLOCK || stop.load(Ordering::Relaxed) { return false; }
+        // keep the end: the text may continue in the next block
+        let from = buf.len() - OVERLAP;
+        buf.drain(..from);
+    }
+}
+
 // ---------------------------------------------------------------- multi-rename
 
 fn slice(s: &str, spec: &str) -> String {
@@ -557,7 +622,8 @@ fn slice(s: &str, spec: &str) -> String {
 
 pub fn apply_mask(mask: &str, name: &str, ext: &str, path: &str, counter: &str, mtime: Option<i64>) -> String {
     let lt: chrono::DateTime<chrono::Local> = chrono::DateTime::from_timestamp(mtime.unwrap_or(0), 0).unwrap_or_default().into();
-    let re = regex::Regex::new(r"\[([NEPCYMDhmsdtULFn])([^\]]*)\]").unwrap();
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"\[([NEPCYMDhmsdtULFn])([^\]]*)\]").unwrap());
     let mut out: Vec<(String, Option<char>)> = Vec::new();
     let mut case = None; let mut pos = 0;
     for m in re.captures_iter(mask) {
@@ -578,13 +644,22 @@ pub fn apply_mask(mask: &str, name: &str, ext: &str, path: &str, counter: &str, 
         Some('F') => { let mut ch = s.chars(); ch.next().map(|f| f.to_uppercase().collect::<String>() + &ch.as_str().to_lowercase()).unwrap_or_default() } _ => s }).collect()
 }
 
+/// A plain name, not a path and nothing that Windows refuses.
+fn valid_file_name(n: &str) -> bool {
+    if n.is_empty() || n == "." || n == ".." || n.contains(['/', '\0']) { return false; }
+    !cfg!(windows) || !(n.contains(['\\', ':', '*', '?', '"', '<', '>', '|']) || n.ends_with([' ', '.']))
+}
+
 pub struct MultiRename { id: u64, files: Vec<String>, name_mask: String, ext_mask: String, search: String, replace: String, regex: bool, case: bool, first_only: bool, incl_ext: bool,
-    start: String, step: String, digits: usize, case_mode: usize, st: TableState, undo: Vec<(String, String)>, msg: String }
+    start: String, step: String, digits: usize, case_mode: usize, st: TableState, undo: Vec<(String, String)>, msg: String,
+    /// New names for the settings (as text) they were computed with.
+    #[allow(clippy::type_complexity)]
+    names: Option<(String, std::rc::Rc<Vec<Result<String, String>>>)> }
 
 impl MultiRename {
     fn new(id: u64, files: Vec<String>) -> Self {
         MultiRename { id, files, name_mask: "[N]".into(), ext_mask: "[E]".into(), search: String::new(), replace: String::new(), regex: false, case: false, first_only: false, incl_ext: false,
-            start: "1".into(), step: "1".into(), digits: 0, case_mode: 0, st: TableState::default(), undo: vec![], msg: String::new() }
+            start: "1".into(), step: "1".into(), digits: 0, case_mode: 0, st: TableState::default(), undo: vec![], msg: String::new(), names: None }
     }
     fn new_names(&self) -> Vec<Result<String, String>> {
         let start: i64 = self.start.trim().parse().unwrap_or(1); let step: i64 = self.step.trim().parse().unwrap_or(1);
@@ -610,7 +685,7 @@ impl MultiRename {
             let mut out = if ext.is_empty() { name } else { format!("{name}.{ext}") };
             out = match self.case_mode { 1 => out.to_lowercase(), 2 => out.to_uppercase(), 3 => { let mut ch = out.chars(); ch.next().map(|f| f.to_uppercase().collect::<String>() + &ch.as_str().to_lowercase()).unwrap_or_default() }
                 4 => out.split(' ').map(|w| { let mut ch = w.chars(); ch.next().map(|f| f.to_uppercase().collect::<String>() + &ch.as_str().to_lowercase()).unwrap_or_default() }).collect::<Vec<_>>().join(" "), _ => out };
-            if out.is_empty() || out.contains('/') { Err(tr("invalid name")) } else { Ok(out) }
+            if !valid_file_name(&out) { Err(tr("invalid name")) } else { Ok(out) }
         }).collect()
     }
     fn draw(&mut self, ui: &mut Ui, actions: &mut Vec<WinAction>) -> bool {
@@ -648,7 +723,9 @@ impl MultiRename {
         drop(c);
         ui.take_top(6.0);
         let bot = ui.take_bottom(rh + 12.0);
-        let names = self.new_names();
+        // computed again only when a setting changes (every file is asked for its date)
+        let key = format!("{:?}", (&self.name_mask, &self.ext_mask, &self.search, &self.replace, self.regex, self.case, self.first_only, self.incl_ext, &self.start, &self.step, self.digits, self.case_mode));
+        let names = match &self.names { Some((k, n)) if *k == key => n.clone(), _ => { let n = std::rc::Rc::new(self.new_names()); self.names = Some((key, n.clone())); n } };
         let mut tcols = [Column::new(tr("Old name"), 380.0), Column::new(tr("New name"), 380.0)];
         let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
         let (files, nn) = (&self.files, &names);
@@ -663,16 +740,17 @@ impl MultiRename {
             // phase 1: decide which renames are safe. A target may only exist if it is one of the files being
             // renamed away (swaps, rotations) or the file itself (case change); two files may not get the same name.
             let mut jobs: Vec<(usize, String)> = Vec::new();
-            let mut taken: Vec<String> = Vec::new();
+            let mut taken: std::collections::HashSet<String> = Default::default();
             let fold = |s: &str| if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s.to_string() };
             let moving: Vec<&String> = self.files.iter().zip(names.iter()).filter(|(p, n)| n.as_ref().is_ok_and(|n| *n != util::basename(p))).map(|(p, _)| p).collect();
+            let leaving: std::collections::HashSet<String> = moving.iter().map(|m| fold(m)).collect();
             for (i, (p, n)) in self.files.iter().zip(names.iter()).enumerate() {
                 let Ok(n) = n else { continue };
                 if *n == util::basename(p) { continue; }
                 let dst = util::join(&util::parent_dir(p), n);
                 if taken.contains(&fold(&dst)) { errs.push(trf!("%s exists. Overwrite?", n)); continue; }
-                if std::fs::symlink_metadata(&dst).is_ok() && !util::same_file(&dst, p) && !moving.iter().any(|m| util::same_file(m, &dst)) { errs.push(trf!("%s exists. Overwrite?", n)); continue; }
-                taken.push(fold(&dst)); jobs.push((i, dst));
+                if std::fs::symlink_metadata(&dst).is_ok() && !util::same_file(&dst, p) && !leaving.contains(&fold(&dst)) && !moving.iter().any(|m| util::same_file(m, &dst)) { errs.push(trf!("%s exists. Overwrite?", n)); continue; }
+                taken.insert(fold(&dst)); jobs.push((i, dst));
             }
             // phase 2: move every file to a temporary name, phase 3: to its final name
             let mut tmp: Vec<(usize, String, String)> = Vec::new();
@@ -689,7 +767,7 @@ impl MultiRename {
                     Err(e) => { let _ = std::fs::rename(&t, &p); errs.push(format!("{}: {e}", util::basename(&dst))); }
                 }
             }
-            self.undo = undo;
+            self.undo = undo; self.names = None;
             self.msg = if errs.is_empty() { trf!("%d file(s) renamed.", self.undo.len()) } else { errs.join("; ") };
             actions.push(WinAction::Refresh);
         }
@@ -704,7 +782,7 @@ impl MultiRename {
                 let back = if std::fs::symlink_metadata(&to).is_ok() { &from } else { &to };
                 if std::fs::rename(&t, back).is_ok() && let Some(f) = self.files.iter_mut().find(|f| **f == from) { *f = back.clone(); }
             }
-            self.msg = tr("Undone."); actions.push(WinAction::Refresh);
+            self.names = None; self.msg = tr("Undone."); actions.push(WinAction::Refresh);
         }
         ui.label(b[2], &self.msg);
         if ui.button(b[3], &tr("Close")).clicked { return false; }
@@ -784,7 +862,12 @@ impl Compare {
 #[derive(Clone)]
 struct SyncRow { rel: String, l: Option<(u64, i64)>, r: Option<(u64, i64)>, action: i8 } // -1 ←, 0 nothing, 1 →
 
-pub struct Sync { id: u64, left: String, right: String, subdirs: bool, content: bool, rows: Vec<SyncRow>, st: TableState, show_eq: bool, msg: String }
+pub struct Sync { id: u64, left: String, right: String, subdirs: bool, content: bool, rows: Vec<SyncRow>, st: TableState, show_eq: bool, msg: String,
+    /// A comparison or synchronization is running.
+    busy: Option<mpsc::Receiver<SyncDone>> }
+
+/// Result of the background work: new rows and, after copying, the number of copied files and the errors.
+struct SyncDone { rows: Vec<SyncRow>, copied: Option<(usize, Vec<String>)> }
 
 fn scan(base: &str, sub: bool) -> std::collections::BTreeMap<String, (u64, i64)> {
     let mut out = std::collections::BTreeMap::new();
@@ -806,38 +889,78 @@ fn scan(base: &str, sub: bool) -> std::collections::BTreeMap<String, (u64, i64)>
 }
 
 impl Sync {
-    fn new(id: u64, a: &str, b: &str) -> Self { Sync { id, left: a.into(), right: b.into(), subdirs: true, content: false, rows: vec![], st: TableState::default(), show_eq: false, msg: String::new() } }
-    fn compare(&mut self) {
-        let (l, r) = (scan(&self.left, self.subdirs), scan(&self.right, self.subdirs));
+    fn new(id: u64, a: &str, b: &str) -> Self { Sync { id, left: a.into(), right: b.into(), subdirs: true, content: false, rows: vec![], st: TableState::default(), show_eq: false, msg: String::new(), busy: None } }
+    fn compare(left: &str, right: &str, subdirs: bool, content: bool) -> Vec<SyncRow> {
+        let (l, r) = std::thread::scope(|s| { let l = s.spawn(|| scan(left, subdirs)); let r = scan(right, subdirs); (l.join().unwrap_or_default(), r) });
         let mut keys: Vec<&String> = l.keys().chain(r.keys()).collect(); keys.sort(); keys.dedup();
-        self.rows = keys.into_iter().map(|k| {
+        keys.into_iter().map(|k| {
             let (a, b) = (l.get(k).copied(), r.get(k).copied());
             let action = match (a, b) {
                 (Some(_), None) => 1, (None, Some(_)) => -1,
                 (Some(x), Some(y)) => {
-                    let same = if self.content && x.0 == y.0 { files_equal(&util::join(&self.left, k), &util::join(&self.right, k)) } else { x.0 == y.0 && (x.1 - y.1).abs() <= 2 };
+                    let same = if content && x.0 == y.0 { files_equal(&util::join(left, k), &util::join(right, k)) } else { x.0 == y.0 && (x.1 - y.1).abs() <= 2 };
                     // differing files with (nearly) the same time: the newer one cannot be told, prefer the larger
                     if same { 0 } else if x.1 > y.1 + 2 { 1 } else if y.1 > x.1 + 2 { -1 } else if x.0 >= y.0 { 1 } else { -1 }
                 }
                 _ => 0,
             };
             SyncRow { rel: k.clone(), l: a, r: b, action }
-        }).collect();
-        let n = self.rows.iter().filter(|r| r.action != 0).count();
-        self.msg = trf!("%d difference(s)", n);
+        }).collect()
+    }
+    /// Compare on a thread; with `copy` the files are copied first.
+    fn start(&mut self, copy: bool, ui: &mut Ui) {
+        // a typing mistake would otherwise look like an empty folder and everything would be copied there
+        for p in [&mut self.left, &mut self.right] {
+            *p = util::expand_user(p.trim());
+            if !util::is_abs(p) || !std::path::Path::new(p.as_str()).is_dir() { self.msg = format!("{} {p}", tr("Cannot read folder:")); self.rows.clear(); return; }
+        }
+        let (tx, rx) = mpsc::channel();
+        let (left, right, subdirs, content) = (self.left.clone(), self.right.clone(), self.subdirs, self.content);
+        let rows = if copy { std::mem::take(&mut self.rows) } else { Vec::new() };
+        std::thread::spawn(move || {
+            let (mut n, mut errs) = (0, Vec::new());
+            for r in &rows {
+                let (src, dst) = match r.action { 1 => (util::join(&left, &r.rel), util::join(&right, &r.rel)), -1 => (util::join(&right, &r.rel), util::join(&left, &r.rel)), _ => continue };
+                match crate::fileops::copy_one(&src, &dst) { Ok(()) => n += 1, Err(e) => errs.push(format!("{}: {e}", r.rel)) }
+            }
+            let rows = Self::compare(&left, &right, subdirs, content);
+            let _ = tx.send(SyncDone { rows, copied: copy.then_some((n, errs)) });
+        });
+        self.busy = Some(rx);
+        self.msg = tr("Searching…");
+        ui.repaint();
     }
     fn draw(&mut self, ui: &mut Ui, actions: &mut Vec<WinAction>) -> bool {
         let rh = ui.row_height();
         ui.rect = ui.rect.shrink(8.0);
         let r = ui.take_top(rh + 6.0);
         let c = r.split_h(&[Len::Fill(1.0), Len::Px(30.0), Len::Fill(1.0)], 6.0);
+        if let Some(rx) = &self.busy {
+            match rx.try_recv() {
+                Ok(d) => {
+                    self.busy = None;
+                    self.rows = d.rows;
+                    if d.copied.is_some() { actions.push(WinAction::Refresh); }
+                    self.msg = match d.copied {
+                        None => trf!("%d difference(s)", self.rows.iter().filter(|r| r.action != 0).count()),
+                        Some((n, errs)) if errs.is_empty() => trf!("%d file(s) copied.", n),
+                        Some((_, errs)) => errs.join("; "),
+                    };
+                }
+                Err(mpsc::TryRecvError::Disconnected) => { self.busy = None; self.msg.clear(); }
+                Err(_) => ui.repaint_after(Duration::from_millis(80)),
+            }
+        }
+        let (old_l, old_r) = (self.left.clone(), self.right.clone());
         ui.text_edit(Id::new(("sy-l", self.id)), c[0], &mut self.left);
-        if ui.button(c[1], "⇄").clicked { std::mem::swap(&mut self.left, &mut self.right); self.rows.clear(); }
+        if ui.button(c[1], "⇄").clicked && self.busy.is_none() { std::mem::swap(&mut self.left, &mut self.right); self.rows.clear(); }
         ui.text_edit(Id::new(("sy-r", self.id)), c[2], &mut self.right);
+        // the list belongs to other folders now: never copy by it
+        if (&old_l, &old_r) != (&self.left, &self.right) { self.rows.clear(); }
         ui.take_top(6.0);
         let r = ui.take_top(rh + 8.0);
         let c = r.split_h(&[Len::Px(120.0), Len::Px(140.0), Len::Px(180.0), Len::Px(160.0), Len::Fill(1.0), Len::Px(160.0)], 8.0);
-        if ui.button_default(c[0], &tr("Compare")).clicked { self.compare(); }
+        if ui.button_default(c[0], &tr("Compare")).clicked && self.busy.is_none() { self.start(false, ui); }
         ui.checkbox(c[1], &mut self.subdirs, &tr("Subfolders"));
         ui.checkbox(c[2], &mut self.content, &tr("By content"));
         ui.checkbox(c[3], &mut self.show_eq, &tr("Show equal files"));
@@ -865,17 +988,7 @@ impl Sync {
             // cycle the action: → ← nothing
             if let Some(&ri) = vis.get(i) { let r = &mut self.rows[ri]; r.action = match r.action { 1 if r.r.is_some() => -1, 1 => 0, -1 => 0, _ => if r.l.is_some() { 1 } else { -1 } }; }
         }
-        if sync_clicked {
-            let mut n = 0; let mut errs = Vec::new();
-            for r in &self.rows {
-                let (src, dst) = match r.action { 1 => (util::join(&self.left, &r.rel), util::join(&self.right, &r.rel)), -1 => (util::join(&self.right, &r.rel), util::join(&self.left, &r.rel)), _ => continue };
-                if let Some(p) = std::path::Path::new(&dst).parent() { let _ = std::fs::create_dir_all(p); }
-                match std::fs::copy(&src, &dst) { Ok(_) => { n += 1; if let Ok(t) = std::fs::metadata(&src).and_then(|m| m.modified()) { let _ = util::set_mtime(&dst, t); } } Err(e) => errs.push(format!("{}: {e}", r.rel)) }
-            }
-            self.compare();
-            self.msg = if errs.is_empty() { trf!("%d file(s) copied.", n) } else { errs.join("; ") };
-            actions.push(WinAction::Refresh);
-        }
+        if sync_clicked && self.busy.is_none() && self.rows.iter().any(|r| r.action != 0) { self.start(true, ui); }
         !close_key(ui)
     }
 }
@@ -896,25 +1009,105 @@ fn files_equal(a: &str, b: &str) -> bool {
 // ---------------------------------------------------------------- quick view (Ctrl+Q)
 
 pub fn quick_view(ui: &mut Ui, r: Rect, e: Option<&Entry>, fs: &Fs) {
-    thread_local! { static QV: std::cell::RefCell<Option<(String, Option<Image>, TextBuffer)>> = const { std::cell::RefCell::new(None) }; }
+    thread_local! { static QV: std::cell::RefCell<Option<((String, Option<i64>), TextBuffer)>> = const { std::cell::RefCell::new(None) }; }
     let t = ui.theme().clone();
     ui.fill(r, t.base);
     let Some(e) = e.filter(|e| !e.is_up() && fs.is_local()) else { ui.text_in(r, &tr("Quick view"), FontId::Sans, ui.font_size(), t.mid, 0.5); return };
     if e.is_dir {
-        let n = std::fs::read_dir(&e.path).map(|r| r.count()).unwrap_or(0);
+        thread_local! { static COUNT: std::cell::RefCell<(String, Option<i64>, usize)> = const { std::cell::RefCell::new((String::new(), None, 0)) }; }
+        let n = COUNT.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.0 != e.path || c.1 != e.mtime { *c = (e.path.clone(), e.mtime, std::fs::read_dir(&e.path).map(|r| r.count()).unwrap_or(0)); }
+            c.2
+        });
         ui.text_in(r, &format!("{}\n{} {}", e.name, n, tr("objects")), FontId::Sans, ui.font_size(), t.text, 0.5);
         return;
     }
+    if icons::is_image(&e.name) {
+        // loaded in the background, so the cursor never waits for a large photo
+        thread_local! { static LAST: std::cell::RefCell<Option<(Image, std::time::Instant)>> = const { std::cell::RefCell::new(None) }; }
+        let show = |ui: &mut Ui, img: &Image| { let (w, h) = img.fit(r.w, r.h, 1.0); ui.image(r.centered(w, h), img); };
+        match icons::preview(&e.path, e.mtime, ui) {
+            Some(Some(img)) => { show(ui, &img); LAST.with(|l| *l.borrow_mut() = Some((img, std::time::Instant::now()))); return; }
+            None => {
+                // the picture before stays for a moment instead of flashing white; after that it would only be misleading
+                LAST.with(|l| match &*l.borrow() { Some((img, t0)) if t0.elapsed().as_millis() < 120 => show(ui, img), _ => ui.text_in(r, "…", FontId::Sans, ui.font_size(), t.mid, 0.5) });
+                return;
+            }
+            Some(None) => {} // not readable as a picture: shown as text below
+        }
+    }
     QV.with(|q| {
         let mut q = q.borrow_mut();
-        if q.as_ref().map(|x| x.0 != e.path).unwrap_or(true) {
-            let img = if icons::is_image(&e.name) { icons::load_image(&e.path, Some(1600)).ok() } else { None };
-            let text = if img.is_some() { String::new() } else if util::is_text_file(&e.path) { read_text(&e.path, 1 << 20).0 } else { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(&e.path).and_then(|f| f.take(64 << 10).read_to_end(&mut d)); hexdump(&d) };
+        if q.as_ref().is_none_or(|x| x.0.0 != e.path || x.0.1 != e.mtime) {
+            let text = if util::is_text_file(&e.path) { read_text(&e.path, 1 << 20).0 } else { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(&e.path).and_then(|f| f.take(64 << 10).read_to_end(&mut d)); hexdump(&d) };
             let mut b = TextBuffer::new(&text); b.read_only = true; b.wrap = true; b.line_numbers = false;
-            *q = Some((e.path.clone(), img, b));
+            *q = Some(((e.path.clone(), e.mtime), b));
         }
-        let (_, img, buf) = q.as_mut().unwrap();
-        if let Some(img) = img { let (w, h) = img.fit(r.w, r.h, 1.0); ui.image(r.centered(w, h), img); }
-        else { ui.text_area(Id::new("quickview"), r, buf); }
+        let (_, buf) = q.as_mut().unwrap();
+        ui.text_area(Id::new("quickview"), r, buf);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> std::path::PathBuf { let d = std::env::temp_dir().join(format!("pc-win-{}-{name}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); d }
+
+    #[test]
+    fn text_is_found_across_blocks() {
+        let d = dir("find");
+        let p = d.join("big.txt");
+        let mut data = vec![b'x'; (8 << 20) - 3];
+        data.extend_from_slice("Nädel".as_bytes()); data.extend_from_slice(&[b'y'; 5000]);
+        std::fs::write(&p, &data).unwrap();
+        let re = |s: &str| regex::bytes::RegexBuilder::new(s).case_insensitive(true).build().unwrap();
+        let (stop, mut buf) = (AtomicBool::new(false), Vec::new());
+        let p = p.to_string_lossy();
+        assert!(file_matches(&p, &re("NÄDEL"), &mut buf, &stop));
+        assert!(!file_matches(&p, &re("missing"), &mut buf, &stop));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editor_keeps_links_and_unreadable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("editor");
+        let (file, link) = (d.join("real.txt"), d.join("link.txt"));
+        std::fs::write(&file, "one\r\ntwo").unwrap();
+        std::os::unix::fs::symlink("real.txt", &link).unwrap();
+        let mut e = Editor::new(1, &link.to_string_lossy());
+        e.buf.insert("X");
+        assert!(e.save());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Xone\r\ntwo");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        // Windows-1252 has no "→": the file becomes UTF-8 instead of getting "&#8594;"
+        std::fs::write(&file, b"caf\xe9").unwrap();
+        let mut e = Editor::new(2, &file.to_string_lossy());
+        e.buf.insert("→");
+        assert!(e.save());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "→café");
+        if unsafe { libc::getuid() } != 0 {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let mut e = Editor::new(3, &file.to_string_lossy());
+            assert!(!e.msg.is_empty() && !e.save());
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "→café");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn sync_finds_and_copies_differences() {
+        let d = dir("sync");
+        let p = |s: &str| d.join(s).to_string_lossy().into_owned();
+        for (f, t) in [("l/a", "1"), ("l/s/b", "22"), ("r/a", "1"), ("r/c", "333")] { let f = p(f); std::fs::create_dir_all(util::parent_dir(&f)).unwrap(); std::fs::write(f, t).unwrap(); }
+        let rows = Sync::compare(&p("l"), &p("r"), true, true);
+        assert_eq!(rows.iter().map(|r| (r.rel.as_str(), r.action)).collect::<Vec<_>>(), [("a", 0), ("c", -1), ("s/b", 1)]);
+        crate::fileops::copy_one(&p("l/s/b"), &p("r/s/b")).unwrap();
+        assert_eq!(std::fs::read_to_string(p("r/s/b")).unwrap(), "22");
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

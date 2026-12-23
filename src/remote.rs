@@ -10,7 +10,7 @@ pub enum Kind { Ftp, Ftps, Sftp }
 #[derive(Clone, Debug)]
 pub struct RemoteSpec { pub kind: Kind, pub host: String, pub port: u16, pub user: String, pub password: String }
 
-pub enum Conn { Ftp(Box<NativeTlsFtpStream>), Sftp(ssh2::Session, ssh2::Sftp) }
+pub enum Conn { Ftp(Box<NativeTlsFtpStream>), Sftp(ssh2::Sftp) }
 
 pub const UNKNOWN_HOST: &str = "UNKNOWN_HOST_KEY:";
 
@@ -43,9 +43,10 @@ impl RemoteSpec {
     pub fn connect(&self) -> Result<Conn, String> {
         match self.kind {
             Kind::Ftp | Kind::Ftps => {
-                let addr = format!("{}:{}", self.host, self.port);
-                let mut s = NativeTlsFtpStream::connect_timeout(
-                    std::net::ToSocketAddrs::to_socket_addrs(&addr).map_err(|e| e.to_string())?.next().ok_or("host not found")?, Duration::from_secs(30)).map_err(|e| e.to_string())?;
+                let t = tcp(&self.host, self.port)?;
+                // a server that stops answering must not hang forever
+                let _ = (t.set_read_timeout(Some(Duration::from_secs(60))), t.set_write_timeout(Some(Duration::from_secs(60))));
+                let mut s = NativeTlsFtpStream::connect_with_stream(t).map_err(|e| e.to_string())?;
                 if self.kind == Kind::Ftps {
                     let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
                     s = s.into_secure(NativeTlsConnector::from(tls), &self.host).map_err(|e| e.to_string())?;
@@ -56,9 +57,9 @@ impl RemoteSpec {
                 Ok(Conn::Ftp(Box::new(s)))
             }
             Kind::Sftp => {
-                let tcp = TcpStream::connect((self.host.as_str(), self.port)).map_err(|e| e.to_string())?;
-                tcp.set_read_timeout(Some(Duration::from_secs(60))).ok();
+                let tcp = tcp(&self.host, self.port)?;
                 let mut sess = ssh2::Session::new().map_err(|e| e.to_string())?;
+                sess.set_timeout(60_000);
                 sess.set_tcp_stream(tcp);
                 sess.handshake().map_err(|e| e.to_string())?;
                 self.check_host_key(&sess)?;
@@ -73,7 +74,7 @@ impl RemoteSpec {
                 }
                 if !ok || !sess.authenticated() { return Err(crate::i18n::tr("Authentication failed")); }
                 let sftp = sess.sftp().map_err(|e| e.to_string())?;
-                Ok(Conn::Sftp(sess, sftp))
+                Ok(Conn::Sftp(sftp))
             }
         }
     }
@@ -98,22 +99,46 @@ impl RemoteSpec {
 
     /// Store the server key in ~/.ssh/known_hosts (after the user confirmed it).
     pub fn trust_host_key(&self) -> Result<(), String> {
-        let tcp = TcpStream::connect((self.host.as_str(), self.port)).map_err(|e| e.to_string())?;
+        let tcp = tcp(&self.host, self.port)?;
         let mut sess = ssh2::Session::new().map_err(|e| e.to_string())?;
+        sess.set_timeout(60_000);
         sess.set_tcp_stream(tcp);
         sess.handshake().map_err(|e| e.to_string())?;
         let (key, t) = sess.host_key().ok_or("no host key")?;
         let mut kh = sess.known_hosts().map_err(|e| e.to_string())?;
         let f = known_hosts_file();
-        if f.is_file() { let _ = kh.read_file(&f, ssh2::KnownHostFileKind::OpenSSH); }
         let fmt = match t { ssh2::HostKeyType::Rsa => ssh2::KnownHostKeyFormat::SshRsa, ssh2::HostKeyType::Dss => ssh2::KnownHostKeyFormat::SshDss,
             ssh2::HostKeyType::Ecdsa256 => ssh2::KnownHostKeyFormat::Ecdsa256, ssh2::HostKeyType::Ecdsa384 => ssh2::KnownHostKeyFormat::Ecdsa384,
             ssh2::HostKeyType::Ecdsa521 => ssh2::KnownHostKeyFormat::Ecdsa521, ssh2::HostKeyType::Ed25519 => ssh2::KnownHostKeyFormat::Ed25519,
             _ => return Err("unsupported key type".into()) };
         kh.add(&self.host_name(), key, "", fmt).map_err(|e| e.to_string())?;
         if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
-        kh.write_file(&f, ssh2::KnownHostFileKind::OpenSSH).map_err(|e| e.to_string())
+        // only add a line: writing the whole file would drop comments and everything libssh2 does not understand
+        let mut text = String::new();
+        for h in kh.hosts().map_err(|e| e.to_string())? { text += kh.write_string(&h, ssh2::KnownHostFileKind::OpenSSH).map_err(|e| e.to_string())?.trim_end(); text.push('\n'); }
+        if std::fs::read(&f).is_ok_and(|old| !old.is_empty() && !old.ends_with(b"\n")) { text.insert(0, '\n'); }
+        std::fs::OpenOptions::new().create(true).append(true).open(&f).and_then(|mut o| o.write_all(text.as_bytes())).map_err(|e| e.to_string())
     }
+}
+
+/// TCP connection with a time limit (all addresses of the host are tried).
+fn tcp(host: &str, port: u16) -> Result<TcpStream, String> {
+    let mut last = "host not found".to_string();
+    for a in std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| e.to_string())? {
+        match TcpStream::connect_timeout(&a, Duration::from_secs(15)) {
+            // short commands go out at once instead of waiting for the answer to the one before (40 ms each)
+            Ok(s) => { let _ = s.set_nodelay(true); return Ok(s); }
+            Err(e) => last = e.to_string() }
+    }
+    Err(last)
+}
+
+/// A file name sent by the server is usable: no path tricks like "../x".
+fn valid_name(n: &str) -> bool { !n.is_empty() && n != "." && n != ".." && !n.contains(['/', '\0']) }
+
+/// Local form of a (relative) remote path; characters that Windows does not allow are replaced.
+pub fn local_name(rel: &str) -> String {
+    rel.split('/').filter(|c| valid_name(c)).map(|c| if cfg!(windows) { c.replace(['<', '>', ':', '"', '\\', '|', '?', '*'], "_") } else { c.to_string() }).collect::<Vec<_>>().join("/")
 }
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -123,10 +148,18 @@ fn local_ts(y: i32, m: u32, d: u32, hh: u32, mm: u32) -> Option<i64> {
 }
 
 fn parse_list_line(line: &str) -> Option<(String, bool, u64, Option<i64>, u32, Option<String>)> {
-    let parts: Vec<&str> = line.splitn(9, char::is_whitespace).filter(|s| !s.is_empty()).collect();
-    let parts: Vec<&str> = if parts.len() < 9 { let v: Vec<&str> = line.split_whitespace().collect(); if v.len() < 9 { return None; } let idx = line.find(v[8]).unwrap(); let mut w = v[..8].to_vec(); w.push(&line[idx..]); w } else { parts };
+    // eight columns, the rest of the line is the name (it may contain spaces and text of the other columns)
+    let mut parts: Vec<&str> = Vec::with_capacity(9);
+    let mut rest = line.trim_start().trim_end_matches(['\r', '\n']);
+    for _ in 0..8 {
+        let i = rest.find(char::is_whitespace)?;
+        parts.push(&rest[..i]);
+        rest = rest[i..].trim_start();
+    }
+    if rest.is_empty() { return None; }
+    parts.push(rest);
     let perms = parts[0];
-    if perms.len() < 10 { return None; }
+    if perms.len() < 10 || !perms.is_ascii() { return None; }
     let typ = perms.as_bytes()[0];
     let mut name = parts[8].to_string();
     let mut target = None;
@@ -161,6 +194,11 @@ pub fn parent(inner: &str) -> String {
 pub fn join(inner: &str, name: &str) -> String { if inner.ends_with('/') { format!("{inner}{name}") } else { format!("{inner}/{name}") } }
 
 impl Conn {
+    /// FTP commands are lines: a file name with a line break would start a command of its own.
+    fn check_name(&self, path: &str) -> Result<(), String> {
+        if matches!(self, Conn::Ftp(_)) && path.contains(['\r', '\n']) { return Err(format!("FTP cannot handle file names with line breaks: {path:?}")); }
+        Ok(())
+    }
     fn ftp_is_dir(s: &mut NativeTlsFtpStream, path: &str) -> bool {
         let cur = s.pwd().unwrap_or_else(|_| "/".into());
         let r = s.cwd(path).is_ok();
@@ -169,6 +207,7 @@ impl Conn {
     }
     pub fn list(&mut self, inner: &str) -> Result<Vec<Entry>, String> {
         let inner = if inner.is_empty() { "/" } else { inner };
+        self.check_name(inner)?;
         let mut out = Vec::new();
         match self {
             Conn::Ftp(s) => {
@@ -182,7 +221,7 @@ impl Conn {
                                     "modify" => mt = parse_mdtm(v), "unix.mode" => um = u32::from_str_radix(v, 8).ok(), _ => {} }
                             }
                         }
-                        if t == "cdir" || t == "pdir" || name == "." || name == ".." { continue; }
+                        if t == "cdir" || t == "pdir" || !valid_name(name) { continue; }
                         // "OS.unix=slink:<target>" / "OS.unix=symlink": a link; recursive delete must not follow it
                         let is_link = t.starts_with("os.unix=slink") || t.starts_with("os.unix=symlink");
                         let target = is_link.then(|| t.split_once(':').map(|x| x.1.to_string()).unwrap_or_default());
@@ -195,17 +234,17 @@ impl Conn {
                         let lines = s.list(Some("-a")).or_else(|_| s.list(None)).map_err(|e| e.to_string())?;
                         for line in lines {
                             let Some((name, mut is_dir, size, mtime, mode, target)) = parse_list_line(&line) else { continue };
-                            if name == "." || name == ".." { continue; }
+                            if !valid_name(&name) { continue; }
                             if target.is_some() { is_dir = Self::ftp_is_dir(s, &join(inner, &name)); }
                             out.push(Entry { path: join(inner, &name), name, is_dir, size: if is_dir { 0 } else { size }, mtime, mode: Some(mode), is_link: target.is_some(), link_target: target, ..Default::default() });
                         }
                     }
                 }
             }
-            Conn::Sftp(_, sftp) => {
+            Conn::Sftp(sftp) => {
                 for (p, st) in sftp.readdir(Path::new(inner)).map_err(|e| e.to_string())? {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    if name == "." || name == ".." { continue; }
+                    if !valid_name(&name) { continue; }
                     let path = join(inner, &name);
                     let is_link = st.file_type().is_symlink();
                     let (st2, broken) = if is_link { match sftp.stat(Path::new(&path)) { Ok(s) => (s, false), Err(_) => (st.clone(), true) } } else { (st.clone(), false) };
@@ -218,7 +257,7 @@ impl Conn {
         Ok(out)
     }
     pub fn is_dir(&mut self, path: &str) -> bool {
-        match self { Conn::Ftp(s) => Self::ftp_is_dir(s, path), Conn::Sftp(_, sftp) => sftp.stat(Path::new(path)).map(|s| s.is_dir()).unwrap_or(false) }
+        match self { Conn::Ftp(s) => Self::ftp_is_dir(s, path), Conn::Sftp(sftp) => sftp.stat(Path::new(path)).map(|s| s.is_dir()).unwrap_or(false) }
     }
     pub fn exists(&mut self, path: &str) -> Option<Entry> {
         let p = parent(path);
@@ -226,6 +265,7 @@ impl Conn {
         self.list(&p).ok()?.into_iter().find(|e| e.name == n)
     }
     pub fn download(&mut self, remote: &str, local: &str, progress: &mut dyn FnMut(u64) -> bool) -> Result<(), String> {
+        self.check_name(remote)?;
         let mut f = std::fs::File::create(local).map_err(|e| format!("{local}: {e}"))?;
         let mut copy = |r: &mut dyn Read| -> Result<(), String> {
             let mut buf = vec![0u8; 1 << 16];
@@ -237,10 +277,11 @@ impl Conn {
                 s.retr(remote, |r| { res = copy(r); Ok(()) }).map_err(|e| e.to_string())?;
                 res
             }
-            Conn::Sftp(_, sftp) => { let mut r = sftp.open(Path::new(remote)).map_err(|e| e.to_string())?; copy(&mut r) }
+            Conn::Sftp(sftp) => { let mut r = sftp.open(Path::new(remote)).map_err(|e| e.to_string())?; copy(&mut r) }
         }
     }
     pub fn upload(&mut self, local: &str, remote: &str, progress: &mut dyn FnMut(u64) -> bool) -> Result<(), String> {
+        self.check_name(remote)?;
         let mut f = std::fs::File::open(local).map_err(|e| format!("{local}: {e}"))?;
         struct P<'a, R: Read> { r: R, p: &'a mut dyn FnMut(u64) -> bool }
         impl<R: Read> Read for P<'_, R> {
@@ -253,24 +294,27 @@ impl Conn {
         let mut pr = P { r: &mut f, p: progress };
         match self {
             Conn::Ftp(s) => { s.put_file(remote, &mut pr).map_err(|e| e.to_string())?; }
-            Conn::Sftp(_, sftp) => { let mut w = sftp.create(Path::new(remote)).map_err(|e| e.to_string())?; std::io::copy(&mut pr, &mut w).map_err(|e| e.to_string())?; }
+            Conn::Sftp(sftp) => { let mut w = sftp.create(Path::new(remote)).map_err(|e| e.to_string())?; std::io::copy(&mut pr, &mut w).map_err(|e| e.to_string())?; }
         }
         Ok(())
     }
     pub fn mkdir(&mut self, path: &str) -> Result<(), String> {
-        let r = match self { Conn::Ftp(s) => s.mkdir(path).map_err(|e| e.to_string()), Conn::Sftp(_, sftp) => sftp.mkdir(Path::new(path), 0o755).map_err(|e| e.to_string()) };
+        self.check_name(path)?;
+        let r = match self { Conn::Ftp(s) => s.mkdir(path).map_err(|e| e.to_string()), Conn::Sftp(sftp) => sftp.mkdir(Path::new(path), 0o755).map_err(|e| e.to_string()) };
         if r.is_err() && self.is_dir(path) { return Ok(()); }
         r
     }
     pub fn delete(&mut self, path: &str, is_dir: bool) -> Result<(), String> {
+        self.check_name(path)?;
         if is_dir {
             for e in self.list(path)? { self.delete(&e.path, e.is_dir && !e.is_link)?; }
-            return match self { Conn::Ftp(s) => s.rmdir(path).map_err(|e| e.to_string()), Conn::Sftp(_, sftp) => sftp.rmdir(Path::new(path)).map_err(|e| e.to_string()) };
+            return match self { Conn::Ftp(s) => s.rmdir(path).map_err(|e| e.to_string()), Conn::Sftp(sftp) => sftp.rmdir(Path::new(path)).map_err(|e| e.to_string()) };
         }
-        match self { Conn::Ftp(s) => s.rm(path).map_err(|e| e.to_string()), Conn::Sftp(_, sftp) => sftp.unlink(Path::new(path)).map_err(|e| e.to_string()) }
+        match self { Conn::Ftp(s) => s.rm(path).map_err(|e| e.to_string()), Conn::Sftp(sftp) => sftp.unlink(Path::new(path)).map_err(|e| e.to_string()) }
     }
     pub fn rename(&mut self, src: &str, dst: &str) -> Result<(), String> {
-        match self { Conn::Ftp(s) => s.rename(src, dst).map_err(|e| e.to_string()), Conn::Sftp(_, sftp) => sftp.rename(Path::new(src), Path::new(dst), None).map_err(|e| e.to_string()) }
+        self.check_name(src)?; self.check_name(dst)?;
+        match self { Conn::Ftp(s) => s.rename(src, dst).map_err(|e| e.to_string()), Conn::Sftp(sftp) => sftp.rename(Path::new(src), Path::new(dst), None).map_err(|e| e.to_string()) }
     }
     /// All entries below path (dirs before their contents).
     pub fn walk(&mut self, path: &str, out: &mut Vec<Entry>, stop: &dyn Fn() -> bool) -> Result<(), String> {
@@ -290,7 +334,7 @@ pub struct RemoteFs { pub spec: RemoteSpec, conn: RefCell<Option<Conn>> }
 impl RemoteFs {
     pub fn with<R>(&self, f: impl FnOnce(&mut Conn) -> Result<R, String>) -> Result<R, String> {
         let mut c = self.conn.borrow_mut();
-        let alive = match c.as_mut() { Some(Conn::Ftp(s)) => s.noop().is_ok(), Some(Conn::Sftp(sess, _)) => sess.authenticated(), None => false };
+        let alive = match c.as_mut() { Some(Conn::Ftp(s)) => s.noop().is_ok(), Some(Conn::Sftp(sftp)) => sftp.realpath(Path::new(".")).is_ok(), None => false };
         if !alive { *c = Some(self.spec.connect()?); }
         let r = f(c.as_mut().unwrap());
         if r.is_err() && let Some(Conn::Ftp(s)) = c.as_mut() && s.noop().is_err() { *c = None; }
@@ -303,12 +347,29 @@ impl RemoteFs {
     }
     pub fn display(&self, inner: &str) -> String { format!("{}{}", self.spec.base_url(), percent_encode(if inner.is_empty() { "/" } else { inner }, true)) }
     pub fn close(&self) { if let Some(c) = self.conn.borrow_mut().take() { c.quit(); } }
-    pub fn extract_temp(&self, inner: &str) -> Result<String, String> {
-        let d = crate::archive::tempdir_in(None)?;
-        let local = crate::util::join(&d, inner.rsplit('/').next().unwrap_or("file"));
-        self.with(|c| c.download(inner, &local, &mut |_| true))?;
-        Ok(local)
-    }
+}
+
+/// Download a file to a temporary folder over a connection of its own; returns its path there.
+pub fn fetch_temp(spec: &RemoteSpec, inner: &str, step: crate::fileops::Step) -> Result<String, String> {
+    let d = crate::archive::tempdir_in(None)?;
+    let name = local_name(inner.rsplit('/').next().unwrap_or("file"));
+    let local = crate::util::join(&d, &name);
+    step(&name, 0)?;
+    let mut c = spec.connect()?;
+    let mut stop = false;
+    let r = c.download(inner, &local, &mut |n| { stop = step(&name, n).is_err(); !stop });
+    c.quit();
+    if stop || r.is_err() { let _ = std::fs::remove_dir_all(&d); }
+    if stop { return Err("Cancelled".into()); }
+    r.map(|_| local)
+}
+
+/// A connection to this server is open.
+pub fn is_connected(spec: &RemoteSpec) -> bool { CONNS.with(|c| c.borrow().iter().any(|x| x.spec.key() == spec.key())) }
+/// Use a connection made in the background for the panels.
+pub fn register(spec: RemoteSpec, conn: Conn) {
+    if is_connected(&spec) { conn.quit(); return; }
+    CONNS.with(|c| c.borrow_mut().push(Rc::new(RemoteFs { spec, conn: RefCell::new(Some(conn)) })));
 }
 
 thread_local! { static CONNS: RefCell<Vec<Rc<RemoteFs>>> = const { RefCell::new(Vec::new()) }; }
@@ -354,6 +415,19 @@ mod tests {
     fn percent_roundtrip() {
         for x in ["plain", "a b/c", "p@ss:w%rd", "ümlaut"] { assert_eq!(percent_decode(&percent_encode(x, false)), x); }
         assert!(!percent_encode("a@b:c", false).contains(['@', ':']));
+    }
+    #[test]
+    fn list_lines() {
+        let (n, d, size, _, mode, _) = parse_list_line("-rw-r--r--   1 bob      users        1234 Jan  5  2020 1234 users.txt").unwrap();
+        assert_eq!((n.as_str(), d, size, mode & 0o777), ("1234 users.txt", false, 1234, 0o644));
+        let (n, _, _, _, _, t) = parse_list_line("lrwxrwxrwx 1 a a 3 Jan 5 2020 x y -> z").unwrap();
+        assert_eq!((n.as_str(), t.as_deref()), ("x y", Some("z")));
+        assert!(parse_list_line("total 12").is_none());
+    }
+    #[test]
+    fn names_from_the_server_stay_in_the_folder() {
+        assert_eq!(local_name("a/../../b"), "a/b");
+        assert!(!valid_name("../x") && !valid_name("..") && !valid_name("a/b") && valid_name("..a"));
     }
     #[test]
     fn urls() {

@@ -65,7 +65,7 @@ pub fn label(cmd: &str) -> Option<&'static str> { COMMANDS.iter().find(|c| c.0 =
 
 /// Effective shortcut (user hotkeys override the defaults).
 pub fn shortcut(cmd: &str) -> String {
-    if let Some(s) = crate::config::get("user_hotkeys").get(cmd).and_then(|v| v.as_str()) { return s.to_string(); }
+    if let Some(s) = crate::config::with(|c| c.get("user_hotkeys").get(cmd).and_then(|v| v.as_str()).map(String::from)) { return s; }
     COMMANDS.iter().find(|c| c.0 == cmd).map(|c| c.2.to_string()).unwrap_or_default()
 }
 

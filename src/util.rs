@@ -21,7 +21,7 @@ pub fn human_size(n: u64) -> String {
     n.to_string()
 }
 
-pub fn format_size(n: u64) -> String { if config::s("size_format") == "dynamic" { human_size(n) } else { group_thousands(n) } }
+pub fn format_size(n: u64) -> String { if config::with(|c| c.get("size_format").as_str() == Some("dynamic")) { human_size(n) } else { group_thousands(n) } }
 
 /// Convert a Qt date format ("yyyy-MM-dd HH:mm") to chrono's strftime syntax.
 pub fn qt_to_strftime(q: &str) -> String {
@@ -43,8 +43,16 @@ pub fn format_time(ts: Option<i64>) -> String {
     let Some(ts) = ts else { return String::new() };
     let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else { return String::new() };
     let local: chrono::DateTime<chrono::Local> = dt.into();
-    let f = qt_to_strftime(&{ let f = config::s("date_format"); if f.is_empty() { "yyyy-MM-dd HH:mm".into() } else { f } });
-    local.format(&f).to_string()
+    // the converted format is kept: this runs for every visible row
+    thread_local! { static FORMAT: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) }; }
+    FORMAT.with(|f| {
+        let mut f = f.borrow_mut();
+        config::with(|c| {
+            let q = c.get("date_format").as_str().filter(|q| !q.is_empty()).unwrap_or("yyyy-MM-dd HH:mm");
+            if f.0 != q { *f = (q.to_string(), qt_to_strftime(q)); }
+        });
+        local.format(&f.1).to_string()
+    })
 }
 
 pub fn format_mode(mode: Option<u32>) -> String {
@@ -73,30 +81,38 @@ pub fn split_ext(name: &str, is_dir: bool) -> (&str, &str) {
 
 /// fnmatch-style match (`*`, `?`, `[abc]`, `[!abc]`), case-sensitive.
 pub fn fnmatch(name: &str, pat: &str) -> bool {
-    fn go(n: &[char], p: &[char]) -> bool {
-        if p.is_empty() { return n.is_empty(); }
-        match p[0] {
-            '*' => (0..=n.len()).any(|i| go(&n[i..], &p[1..])),
-            '?' => !n.is_empty() && go(&n[1..], &p[1..]),
-            '[' => {
-                if n.is_empty() { return false; }
-                if let Some(end) = p.iter().skip(1).position(|c| *c == ']').map(|e| e + 1) {
-                    let set = &p[1..end];
+    /// Does `c` match the single-character pattern at `p[i]`? Returns the index after it.
+    fn one(c: char, p: &[char], i: usize) -> Option<usize> {
+        match p[i] {
+            '?' => Some(i + 1),
+            '[' => match p[i + 1..].iter().position(|c| *c == ']') {
+                Some(len) => {
+                    let set = &p[i + 1..i + 1 + len];
                     let (neg, set) = if set.first() == Some(&'!') { (true, &set[1..]) } else { (false, set) };
-                    let mut hit = false; let mut i = 0;
-                    while i < set.len() {
-                        if i + 2 < set.len() && set[i + 1] == '-' { if set[i] <= n[0] && n[0] <= set[i + 2] { hit = true; } i += 3; }
-                        else { if set[i] == n[0] { hit = true; } i += 1; }
+                    let mut hit = false; let mut k = 0;
+                    while k < set.len() {
+                        if k + 2 < set.len() && set[k + 1] == '-' { hit |= set[k] <= c && c <= set[k + 2]; k += 3; }
+                        else { hit |= set[k] == c; k += 1; }
                     }
-                    hit != neg && go(&n[1..], &p[end + 1..])
-                } else { n[0] == '[' && go(&n[1..], &p[1..]) }
-            }
-            c => !n.is_empty() && n[0] == c && go(&n[1..], &p[1..]),
+                    (hit != neg).then_some(i + len + 2)
+                }
+                None => (c == '[').then_some(i + 1),
+            },
+            x => (x == c).then_some(i + 1),
         }
     }
     let n: Vec<char> = name.chars().collect();
     let p: Vec<char> = pat.chars().collect();
-    go(&n, &p)
+    let (mut i, mut j) = (0, 0);
+    // after a mismatch only the last '*' has to take one more character
+    let mut star: Option<(usize, usize)> = None;
+    loop {
+        if j < p.len() && p[j] == '*' { star = Some((i, j + 1)); j += 1; continue; }
+        if i == n.len() { return j == p.len(); }
+        if j < p.len() && let Some(next) = one(n[i], &p, j) { i += 1; j = next; continue; }
+        let Some((si, sj)) = star else { return false };
+        star = Some((si + 1, sj)); i = si + 1; j = sj;
+    }
 }
 
 /// File mask: "*.txt *.doc | *.bak dir\". Spaces or ';' separate, '|' starts excludes,
@@ -136,28 +152,66 @@ impl Mask {
 
 // ---------------------------------------------------------------- sorting
 
+#[cfg(test)]
 /// Natural ("file2" < "file10") comparison honouring the natural_sort / case_sensitive_sort settings.
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let case = config::b("case_sensitive_sort");
-    let natural = config::b("natural_sort");
-    let (a, b) = if case { (a.to_string(), b.to_string()) } else { (a.to_lowercase(), b.to_lowercase()) };
-    if !natural { return a.cmp(&b); }
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut na = String::new(); while let Some(c) = x.peek().copied().filter(|c| c.is_ascii_digit()) { na.push(c); x.next(); }
-                let mut nb = String::new(); while let Some(c) = y.peek().copied().filter(|c| c.is_ascii_digit()) { nb.push(c); y.next(); }
-                let ta = na.trim_start_matches('0'); let tb = nb.trim_start_matches('0');
-                let o = ta.len().cmp(&tb.len()).then(ta.cmp(tb));
-                if o != Ordering::Equal { return o; }
+pub fn natural_cmp(a: &str, b: &str) -> Ordering { let s = NameSort::new(); s.cmp(&s.key(a), &s.key(b)) }
+
+/// Name order for sorting many names: read the settings once, make one key per name, compare without allocating.
+#[derive(Clone, Copy)]
+pub struct NameSort { case: bool, natural: bool }
+
+impl NameSort {
+    pub fn new() -> Self { config::with(|c| Self { case: c.b("case_sensitive_sort"), natural: c.b("natural_sort") }) }
+    pub fn key(&self, name: &str) -> String {
+        let s = if self.case { name.to_string() } else { name.to_lowercase() };
+        if s.is_ascii() { s } else { base_letters(&s) }
+    }
+    pub fn cmp(&self, a: &str, b: &str) -> Ordering {
+        if !self.natural { return a.cmp(b); }
+        // bytes are enough: UTF-8 sorts like the characters, and only ASCII digits are special
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        let (mut i, mut j) = (0, 0);
+        let digits = |s: &[u8], from: usize| from + s[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+        loop {
+            match (a.get(i), b.get(j)) {
+                (None, None) => return Ordering::Equal,
+                (None, _) => return Ordering::Less,
+                (_, None) => return Ordering::Greater,
+                (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                    let (ei, ej) = (digits(a, i), digits(b, j));
+                    let trim = |s: &[u8], from: usize, to: usize| from + s[from..to].iter().take_while(|c| **c == b'0').count();
+                    let (x, y) = (&a[trim(a, i, ei)..ei], &b[trim(b, j, ej)..ej]);
+                    let o = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+                    if o != Ordering::Equal { return o; }
+                    (i, j) = (ei, ej);
+                }
+                (Some(c), Some(d)) => { if c != d { return c.cmp(d); } i += 1; j += 1; }
             }
-            (Some(c), Some(d)) => { if c != d { return c.cmp(&d); } x.next(); y.next(); }
         }
     }
+}
+
+/// Accented letters as their base letters, so that "Äpfel" is sorted with "Apfel" and not behind "Zebra".
+fn base_letters(s: &str) -> String {
+    const MAP: &[(&str, &str)] = &[("àáâãäåāăą", "a"), ("çćĉċč", "c"), ("ďđð", "d"), ("èéêëēĕėęě", "e"), ("ĝğġģ", "g"), ("ĥħ", "h"), ("ìíîïĩīĭįı", "i"), ("ĵ", "j"),
+        ("ķ", "k"), ("ĺļľŀł", "l"), ("ñńņňŉ", "n"), ("òóôõöøōŏő", "o"), ("ŕŗř", "r"), ("śŝşšș", "s"), ("ţťŧț", "t"), ("ùúûüũūŭůűų", "u"), ("ŵ", "w"), ("ýÿŷ", "y"), ("źżž", "z"),
+        ("ß", "ss"), ("æ", "ae"), ("œ", "oe"), ("þ", "th")];
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\u{300}'..='\u{36f}' => {} // separate accents (names from macOS)
+            '\u{c0}'..='\u{24f}' | 'ẞ' => {
+                let low = c.to_lowercase().next().unwrap_or(c);
+                match MAP.iter().find(|m| m.0.contains(low)) {
+                    Some(m) if low != c => out.push_str(&m.1.to_uppercase()),
+                    Some(m) => out.push_str(m.1),
+                    None => out.push(c),
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- paths
@@ -276,6 +330,18 @@ fn windows_drives() -> Vec<(char, u32)> {
 #[cfg(not(windows))]
 fn windows_drives() -> Vec<(char, u32)> { Vec::new() }
 
+/// Undo the octal escapes of /proc/mounts (space, tab, line break, backslash).
+fn unescape_mount(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && let Some(v) = s.get(i + 1..i + 4).and_then(|o| u8::from_str_radix(o, 8).ok()) { out.push(v); i += 4; continue; }
+        out.push(b[i]); i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// (label, path, icon)
 pub fn list_drives() -> Vec<(String, String, &'static str)> {
     let home = home_str();
@@ -297,13 +363,15 @@ pub fn list_drives() -> Vec<(String, String, &'static str)> {
     for line in mounts.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() < 3 { continue; }
-        let (dev, mnt, fstype) = (parts[0].to_string(), parts[1].replace("\\040", " "), parts[2]);
+        let (dev, mnt, fstype) = (parts[0].to_string(), unescape_mount(parts[1]), parts[2]);
         if mnt == "/" { seen_dev.push(dev.clone()); }
         if PSEUDO_FS.contains(&fstype) || seen.contains(&mnt) { continue; }
         if ["/proc", "/sys", "/dev", "/run/user", "/snap", "/var/lib/docker", "/boot/efi"].iter().any(|p| mnt.starts_with(p)) { continue; }
         if mnt.starts_with("/run") && !mnt.starts_with("/run/media") { continue; }
         if in_flatpak() && !["/media/", "/run/media/", "/mnt/"].iter().any(|p| mnt.starts_with(p)) { continue; }
-        if !Path::new(&mnt).is_dir() { continue; }
+        // asking a dead network drive would block the window
+        let network = ["nfs", "cifs", "smb", "fuse.", "9p", "davfs"].iter().any(|p| fstype.starts_with(p));
+        if !network && !Path::new(&mnt).is_dir() { continue; }
         let user_mount = ["/media", "/run/media", "/mnt"].iter().any(|r| mnt == *r || mnt.starts_with(&format!("{r}/")));
         if !user_mount {
             if SYSTEM_MOUNTS.iter().any(|m| mnt == *m || mnt.starts_with(&format!("{m}/"))) { continue; }
@@ -330,8 +398,10 @@ pub fn list_drives() -> Vec<(String, String, &'static str)> {
 const LETTERS: &str = "cdefghijklmnopqrstuvwxyzab";
 
 /// Drives with stable letters (stored in the config), sorted by letter.
-pub fn drive_letters() -> Vec<Drive> {
-    let drives = list_drives();
+pub fn drive_letters() -> Vec<Drive> { letters_for(list_drives()) }
+
+/// Give the drives found by [`list_drives`] (which may run on another thread) their letters.
+pub fn letters_for(drives: Vec<(String, String, &'static str)>) -> Vec<Drive> {
     if cfg!(windows) {
         return drives.into_iter().map(|(label, path, icon)| Drive {
             letter: if label == "~" { String::new() } else { path[..1].to_lowercase() }, label, path, icon }).collect();
@@ -376,7 +446,21 @@ pub fn expand_drive(loc: &str) -> String {
     loc.to_string()
 }
 
+/// (free, total) bytes. Kept for two seconds, the drive bar asks for every frame.
 pub fn disk_free(path: &str) -> Option<(u64, u64)> {
+    use std::time::{Duration, Instant};
+    type Known = Vec<(String, Instant, Option<(u64, u64)>)>;
+    static CACHE: std::sync::Mutex<Known> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().ok()?;
+    if let Some(e) = cache.iter().find(|e| e.0 == path && e.1.elapsed() < Duration::from_secs(2)) { return e.2; }
+    let r = query_disk_free(path);
+    cache.retain(|e| e.0 != path);
+    if cache.len() > 32 { cache.clear(); }
+    cache.push((path.to_string(), Instant::now(), r));
+    r
+}
+
+fn query_disk_free(path: &str) -> Option<(u64, u64)> {
     #[cfg(unix)]
     {
         let c = std::ffi::CString::new(path).ok()?;
@@ -386,22 +470,13 @@ pub fn disk_free(path: &str) -> Option<(u64, u64)> {
     }
     #[cfg(windows)]
     {
-        // Native call: no PowerShell process, no console window. Cached because the drive bar asks every frame.
-        use std::sync::Mutex;
-        use std::time::{Duration, Instant};
-        static CACHE: Mutex<Vec<(String, Instant, Option<(u64, u64)>)>> = Mutex::new(Vec::new());
+        // Native call: no PowerShell process, no console window.
         #[link(name = "kernel32")]
         unsafe extern "system" { fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32; }
-        let mut cache = CACHE.lock().ok()?;
-        if let Some(e) = cache.iter().find(|e| e.0 == path && e.1.elapsed() < Duration::from_secs(2)) { return e.2; }
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
         let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } != 0;
-        let r = ok.then_some((avail, total));
-        cache.retain(|e| e.0 != path);
-        if cache.len() > 32 { cache.clear(); }
-        cache.push((path.to_string(), Instant::now(), r));
-        return r;
+        return ok.then_some((avail, total));
     }
     #[allow(unreachable_code)] None
 }
@@ -415,6 +490,13 @@ pub fn move_to_trash(path: &str) -> Result<(), String> { trash::delete(path).map
 #[cfg(windows)]
 fn no_window(c: &mut Command) { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
 
+/// Start the program; a thread waits for its end, otherwise every closed program stays in the process list (Linux).
+fn spawn_and_forget(mut c: Command) -> std::io::Result<()> {
+    let mut child = c.spawn()?;
+    if cfg!(unix) { let _ = std::thread::Builder::new().stack_size(64 << 10).spawn(move || child.wait()); }
+    Ok(())
+}
+
 /// Start a program detached from PixelCommander.
 pub fn spawn_detached(args: &[String], cwd: Option<&str>) -> Result<(), String> {
     let (exe, rest) = args.split_first().ok_or("empty command")?;
@@ -422,13 +504,39 @@ pub fn spawn_detached(args: &[String], cwd: Option<&str>) -> Result<(), String> 
     c.args(rest).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(d) = cwd { c.current_dir(d); }
     #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(0); }
-    c.spawn().map(|_| ()).map_err(|e| format!("{exe}: {e}"))
+    spawn_and_forget(c).map_err(|e| format!("{exe}: {e}"))
 }
 
 pub fn open_default(path: &str) -> bool { open::that_detached(path).is_ok() }
 
+/// Split a Windows command: quotes keep words together, a backslash is an ordinary character. A program path with
+/// spaces also works without quotes if the file exists ("C:\\Program Files\\X\\x.exe -a").
+fn split_windows(s: &str, is_file: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let s = s.trim();
+    if !s.starts_with('"') {
+        let ends = s.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).chain([s.len()]);
+        for e in ends.skip(1) {
+            if is_file(&s[..e]) { let mut v = vec![s[..e].to_string()]; v.extend(split_windows(&s[e..], &|_| false)); return v; }
+        }
+    }
+    let (mut out, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in s.chars() {
+        match c {
+            '"' => { quoted = !quoted; any = true; }
+            c if c.is_whitespace() && !quoted => { if any { out.push(std::mem::take(&mut cur)); any = false; } }
+            c => { cur.push(c); any = true; }
+        }
+    }
+    if any { out.push(cur); }
+    out
+}
+
+/// Argument line for cmd.exe. It takes away the outer quotes only, so the command keeps its own.
+#[cfg(any(windows, test))]
+fn cmd_line(switch: &str, cmd: &str) -> String { format!("/S {switch} \"{cmd}\"") }
+
 pub fn split_command(s: &str) -> Vec<String> {
-    if cfg!(windows) { return s.split_whitespace().map(|x| x.to_string()).collect(); }
+    if cfg!(windows) { return split_windows(s, &|p| Path::new(p).is_file()); }
     shlex::split(s).unwrap_or_else(|| s.split_whitespace().map(|x| x.to_string()).collect())
 }
 
@@ -527,7 +635,10 @@ pub fn open_terminal(cwd: &str, cmd: Option<&str>, hold: bool) -> bool {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_CONSOLE: u32 = 0x10;
         let Some((exe, rest)) = args.split_first() else { return false };
-        return Command::new(exe).args(rest).current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE).spawn().is_ok();
+        let mut c = Command::new(exe);
+        // cmd.exe has its own quoting rules, the usual escaping would break commands with quotes
+        match rest { [sw, cmd] if exe == "cmd" => { c.raw_arg(cmd_line(sw, cmd)); } _ => { c.args(rest); } }
+        return c.current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE).spawn().is_ok();
     }
     #[allow(unreachable_code)]
     spawn_detached(&args, Some(cwd)).is_ok()
@@ -535,11 +646,14 @@ pub fn open_terminal(cwd: &str, cmd: Option<&str>, hold: bool) -> bool {
 
 /// Run a shell command line without a window.
 pub fn run_shell(cmd: &str, cwd: &str) -> Result<(), String> {
-    let mut c = if cfg!(windows) { let mut c = Command::new("cmd"); c.args(["/C", cmd]); c } else { let mut c = Command::new("sh"); c.args(["-c", cmd]); c };
+    #[cfg(windows)]
+    let mut c = { use std::os::windows::process::CommandExt; let mut c = Command::new("cmd"); c.raw_arg(cmd_line("/C", cmd)); c };
+    #[cfg(not(windows))]
+    let mut c = { let mut c = Command::new("sh"); c.args(["-c", cmd]); c };
     c.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)] no_window(&mut c);
     #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(0); }
-    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+    spawn_and_forget(c).map_err(|e| e.to_string())
 }
 
 /// Run a program and capture its output (no window on Windows).
@@ -582,6 +696,22 @@ mod tests {
         assert_eq!(normpath("/a/../../b"), "/b");
         assert_eq!(join("/a", "b"), "/a/b");
     }
+    #[test]
+    fn many_stars_do_not_hang() {
+        assert!(!fnmatch(&"a".repeat(200), &format!("{}b", "*a".repeat(40))));
+        for (n, p, r) in [("abc", "a*c", true), ("abcbc", "*bc", true), ("", "*", true), ("", "?", false), ("a[b", "a[b", true), ("ab", "a[!b]", false),
+            ("a5", "a[0-9]", true), ("abc", "ab", false), ("abab", "*ab?", false), ("x.tar.gz", "*.*.gz", true)] { assert_eq!(fnmatch(n, p), r, "{n} {p}"); }
+    }
+    #[test]
+    fn windows_commands() {
+        let none: &dyn Fn(&str) -> bool = &|_| false;
+        assert_eq!(split_windows(r#""C:\Program Files\N\n.exe" -x "a b" c"#, none), [r"C:\Program Files\N\n.exe", "-x", "a b", "c"]);
+        assert_eq!(split_windows(r"C:\Program Files\N\n.exe -x", &|p| p == r"C:\Program Files\N\n.exe"), [r"C:\Program Files\N\n.exe", "-x"]);
+        assert_eq!(split_windows("notepad", none), ["notepad"]);
+        assert_eq!(cmd_line("/C", r#""a b.exe" "c d""#), r#"/S /C ""a b.exe" "c d"""#);
+    }
+    #[test]
+    fn mount_escapes() { assert_eq!(unescape_mount(r"/mnt/a\040b\134c\011d"), "/mnt/a b\\c\td"); }
 }
 
 /// Set the modification time of a file or folder.
@@ -592,8 +722,12 @@ pub fn set_mtime(path: impl AsRef<Path>, t: std::time::SystemTime) -> std::io::R
     { use std::os::windows::fs::OpenOptionsExt; o.write(true).custom_flags(0x0200_0000); } // FILE_FLAG_BACKUP_SEMANTICS: folders too
     o.open(path)?.set_times(std::fs::FileTimes::new().set_modified(t))
 }
+/// Time from seconds since 1970 (negative: before).
+pub fn system_time(secs: i64) -> Option<std::time::SystemTime> {
+    let d = std::time::Duration::from_secs(secs.unsigned_abs());
+    if secs >= 0 { std::time::UNIX_EPOCH.checked_add(d) } else { std::time::UNIX_EPOCH.checked_sub(d) }
+}
 /// Set the modification time from seconds since 1970 (negative: before).
 pub fn set_mtime_secs(path: impl AsRef<Path>, secs: i64) -> std::io::Result<()> {
-    let t = if secs >= 0 { std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64) } else { std::time::UNIX_EPOCH - std::time::Duration::from_secs(secs.unsigned_abs()) };
-    set_mtime(path, t)
+    set_mtime(path, system_time(secs).ok_or_else(|| std::io::Error::other("time out of range"))?)
 }

@@ -16,15 +16,17 @@ pub fn set_language(code: &str) {
     TABLE.with(|t| *t.borrow_mut() = Some((code.to_string(), load(code))));
 }
 
+fn init() { if TABLE.with(|t| t.borrow().is_none()) { set_language(&crate::config::s("language")); } }
+
 pub fn language() -> String {
-    if TABLE.with(|t| t.borrow().is_none()) { set_language(&crate::config::s("language")); }
+    init();
     TABLE.with(|t| t.borrow().as_ref().map(|x| x.0.clone()).unwrap_or_else(|| "en".into()))
 }
 
 /// Translate an English UI string; unknown strings come back unchanged.
 pub fn tr(text: &str) -> String {
     if text.is_empty() { return String::new(); }
-    language();
+    init();
     TABLE.with(|t| t.borrow().as_ref().and_then(|x| x.1.get(text).cloned()).unwrap_or_else(|| text.to_string()))
 }
 

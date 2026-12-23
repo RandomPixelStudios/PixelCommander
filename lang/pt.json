@@ -1,4 +1,5 @@
 {
+"Done.": "Concluído.",
 "%d button(s) added": "%d botão(ões) adicionado(s)",
 "%d difference(s)": "%d diferença(s)",
 "%d difference(s)%s   |   left %d lines, right %d lines": "%d diferença(s)%s   |   esquerda %d linhas, direita %d linhas",
@@ -758,5 +759,7 @@
 "Retry": "Repetir",
 "Yes": "Sim",
 "Filter: %s (Esc clears)": "Filtro: %s (Esc limpa)",
-"Unsaved changes – save or undo them before reloading.": "Alterações não salvas – salve ou desfaça antes de recarregar."
+"Unsaved changes – save or undo them before reloading.": "Alterações não salvas – salve ou desfaça antes de recarregar.",
+"That would be %d parts. Please choose a larger part size.": "Seriam %d partes. Escolha um tamanho de parte maior.",
+"Unsaved changes in the editor:\n%s\n\nExit without saving?": "Alterações não salvas no editor:\n%s\n\nSair sem salvar?"
 }

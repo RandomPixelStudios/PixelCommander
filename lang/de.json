@@ -1,4 +1,5 @@
 {
+"Done.": "Fertig.",
 "%d button(s) added": "%d Schaltfläche(n) hinzugefügt",
 "%d difference(s)": "%d Unterschied(e)",
 "%d difference(s)%s   |   left %d lines, right %d lines": "%d Unterschied(e)%s   |   links %d Zeilen, rechts %d Zeilen",
@@ -758,5 +759,7 @@
 "Retry": "Wiederholen",
 "Yes": "Ja",
 "Filter: %s (Esc clears)": "Filter: %s (Esc löscht)",
-"Unsaved changes – save or undo them before reloading.": "Ungespeicherte Änderungen – vor dem Neuladen speichern oder rückgängig machen."
+"Unsaved changes – save or undo them before reloading.": "Ungespeicherte Änderungen – vor dem Neuladen speichern oder rückgängig machen.",
+"That would be %d parts. Please choose a larger part size.": "Das wären %d Teile. Bitte eine größere Teilgröße wählen.",
+"Unsaved changes in the editor:\n%s\n\nExit without saving?": "Ungespeicherte Änderungen im Editor:\n%s\n\nOhne Speichern beenden?"
 }

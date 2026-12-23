@@ -39,31 +39,31 @@ fn mode_of(m: &std::fs::Metadata) -> u32 {
 /// Entry for a local path (does not follow the link for is_link, but does for size/type).
 pub fn local_entry(path: &str, name: Option<&str>) -> Option<Entry> {
     let name = name.map(|s| s.to_string()).unwrap_or_else(|| util::basename(path));
-    let lst = std::fs::symlink_metadata(path).ok()?;
-    let is_link = lst.file_type().is_symlink();
-    let (st, broken) = if is_link { match std::fs::metadata(path) { Ok(m) => (m, false), Err(_) => (lst.clone(), true) } } else { (lst.clone(), false) };
-    let target = is_link.then(|| std::fs::read_link(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "?".into()));
-    let is_dir = st.is_dir();
-    #[cfg(windows)]
-    let hidden_name = name.clone();
-    #[cfg(not(windows))]
-    let hidden_name = name.clone();
-    Some(Entry { name: hidden_name, is_dir, size: if is_dir { 0 } else { st.len() }, mtime: mtime_of(&st),
-        mode: Some(if is_link { mode_of(&lst) } else { mode_of(&st) }), path: path.to_string(), is_link, link_target: target, dir_size: None, broken })
+    Some(make_entry(path.to_string(), name, std::fs::symlink_metadata(path).ok()?))
 }
 
-#[cfg(windows)]
-fn is_hidden_win(path: &Path) -> bool { use std::os::windows::fs::MetadataExt; std::fs::metadata(path).map(|m| m.file_attributes() & 2 != 0).unwrap_or(false) }
+fn make_entry(path: String, name: String, lst: std::fs::Metadata) -> Entry {
+    let is_link = lst.file_type().is_symlink();
+    let mut mode = mode_of(&lst);
+    let (st, broken, target) = if is_link {
+        let target = std::fs::read_link(&path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "?".into());
+        match std::fs::metadata(&path) { Ok(m) => { if cfg!(windows) { mode = mode_of(&m); } (m, false, Some(target)) } Err(_) => (lst, true, Some(target)) }
+    } else { (lst, false, None) };
+    let is_dir = st.is_dir();
+    Entry { name, is_dir, size: if is_dir { 0 } else { st.len() }, mtime: mtime_of(&st), mode: Some(mode), path, is_link, link_target: target, dir_size: None, broken }
+}
 
+/// Contents of a folder. On Windows everything comes with the directory listing itself, no file has to be opened
+/// (that costs most of the time with a virus scanner or on a network drive).
 pub fn list_local(dir: &str, show_hidden: bool) -> std::io::Result<Vec<Entry>> {
     let mut out = Vec::new();
     for de in std::fs::read_dir(dir)?.flatten() {
         let name = de.file_name().to_string_lossy().into_owned();
-        if !show_hidden {
-            if name.starts_with('.') { continue; }
-            #[cfg(windows)] if is_hidden_win(&de.path()) { continue; }
-        }
-        if let Some(e) = local_entry(&de.path().to_string_lossy(), Some(&name)) { out.push(e); }
+        if !show_hidden && name.starts_with('.') { continue; }
+        let Ok(m) = de.metadata() else { continue };
+        #[cfg(windows)]
+        { use std::os::windows::fs::MetadataExt; if !show_hidden && m.file_attributes() & 2 != 0 { continue; } }
+        out.push(make_entry(de.path().to_string_lossy().into_owned(), name, m));
     }
     Ok(out)
 }

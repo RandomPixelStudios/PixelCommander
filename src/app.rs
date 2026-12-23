@@ -31,6 +31,8 @@ pub struct PixelApp {
     pub next_tab_id: u64,
     pub drives: Vec<util::Drive>,
     pub drives_at: std::time::Instant,
+    #[allow(clippy::type_complexity)]
+    drives_rx: Option<std::sync::mpsc::Receiver<Vec<(String, String, &'static str)>>>,
     pub update_check: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
     pub update_manual: bool,
     pub theme_applied: String,
@@ -42,11 +44,14 @@ pub struct PixelApp {
 pub const LIST_ID: Id = Id(0x5ce1_1157);
 pub const CMD_ID: Id = Id(0xc0ff_ee11);
 
+/// `PC_DEBUG` is set (looked up once, not in every frame).
+fn debug() -> bool { static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *D.get_or_init(|| std::env::var_os("PC_DEBUG").is_some()) }
+
 impl PixelApp {
     pub fn new(waker: Waker, args: &[String]) -> Self {
         let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
-            clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), update_check: None,
+            clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_rx: None, update_check: None,
             update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
@@ -137,19 +142,38 @@ impl PixelApp {
         if key == self.theme_applied { return; }
         self.theme_applied = key;
         let mut t = match config::s("theme").as_str() { "dark" => Theme::dark(), "light" => Theme::light(), _ => Theme::system() };
-        let fs = config::i("font_size");
+        let fs = config::i("font_size").min(60);
         if fs > 0 { t.font_size = fs as f32 + 3.0; t.row_height = (t.font_size * 1.6).round(); }
         ui.set_theme(t);
     }
 
+    /// Look for new or removed drives every five seconds, on a thread: a dead network drive must not block the window.
+    fn poll_drives(&mut self) {
+        if let Some(rx) = &self.drives_rx {
+            match rx.try_recv() {
+                Ok(d) => { self.drives_rx = None; let d = util::letters_for(d); if d != self.drives { self.drives = d; } }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.drives_rx = None,
+                Err(_) => {}
+            }
+        } else if self.drives_at.elapsed() > Duration::from_secs(5) {
+            self.drives_at = std::time::Instant::now();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let w = self.waker.clone();
+            std::thread::spawn(move || { let _ = tx.send(util::list_drives()); w.wake(); });
+            self.drives_rx = Some(rx);
+        }
+    }
+
     // ------------------------------------------------------------ frame
     pub fn frame(&mut self, ui: &mut Ui) {
-        if std::env::var_os("PC_DEBUG").is_some() { eprintln!("{:?} frame keys={} dialogs={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100000, ui.input().keys.len(), self.dialogs.len()); }
+        if debug() { eprintln!("{:?} frame keys={} dialogs={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100000, ui.input().keys.len(), self.dialogs.len()); }
         self.apply_theme(ui);
+        // before poll_jobs: a job that ends there was still open for the user until now
+        let was_open = !self.dialogs.is_empty() || !self.jobs.is_empty();
         self.poll_jobs(ui);
         self.poll_update(ui);
         for s in 0..2 { if self.sides[s].cur_mut().poll() { ui.repaint(); } }
-        if self.drives_at.elapsed() > Duration::from_secs(5) { self.drives_at = std::time::Instant::now(); let d = util::drive_letters(); if d != self.drives { self.drives = d; } }
+        self.poll_drives();
         ui.repaint_after(Duration::from_millis(1000));
 
         let t = ui.theme().clone();
@@ -174,7 +198,7 @@ impl PixelApp {
         let dialog_open = !self.dialogs.is_empty() || !self.jobs.is_empty();
         self.draw_dialogs(ui);
         // a dialog or progress window just closed: give the file list its focus back
-        if dialog_open && self.dialogs.is_empty() && self.jobs.is_empty() && !self.cmd_focus { self.focus_list(ui); }
+        if (dialog_open || was_open) && self.dialogs.is_empty() && self.jobs.is_empty() && !self.cmd_focus { self.focus_list(ui); }
         self.draw_windows(ui);
         if !dialog_open { self.handle_keys(ui); }
         if ui.close_requested() { self.save_state(); }
@@ -229,7 +253,7 @@ impl PixelApp {
             if cmd == "-" || cmd.is_empty() { ui.vline(x + 3.0, r.y + 6.0, r.bottom() - 6.0, t.mid); x += 8.0; continue; }
             let icon_path = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
             let tip = a.get(2).and_then(|v| v.as_str()).map(tr).filter(|s| !s.is_empty()).or_else(|| commands::label(&cmd).map(tr)).unwrap_or(cmd.clone());
-            let img = if !icon_path.is_empty() && std::path::Path::new(icon_path).is_file() { crate::icons::load_image(icon_path, Some(22)).ok() } else { icons::tool(&cmd, 22) };
+            let img = if icon_path.is_empty() { None } else { icons::from_file(icon_path, 22) }.or_else(|| icons::tool(&cmd, 22));
             let abbr = commands::BUTTON_ABBR.iter().find(|x| x.0 == cmd).map(|x| x.1).unwrap_or("?");
             let w = 30.0;
             if x + w > r.right() { break; }
@@ -292,7 +316,7 @@ impl PixelApp {
             let (tr_, rest) = r.cut_top(rh + 6.0); r = rest;
             let labels: Vec<String> = self.sides[s].tabs.iter().map(|p| p.tab_title()).collect();
             let resp = ui.tab_bar(Id::new(("tabs", s)), tr_, &labels, self.sides[s].active, true);
-            if let Some(i) = resp.clicked { if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab clicked {i}"); } self.sides[s].active = i; self.active = s; }
+            if let Some(i) = resp.clicked { if debug() { eprintln!("tab clicked {i}"); } self.sides[s].active = i; self.active = s; }
             if let Some(i) = resp.double_clicked.or(resp.middle_clicked).or(resp.close_clicked) { self.close_tab(s, i, false); }
             if let Some(i) = resp.hovered { self.tab_hover = Some((s, i)); }
             if let Some((i, mx, _)) = resp.dropped_out {
@@ -300,7 +324,7 @@ impl PixelApp {
                 if to != s { self.move_tab_to_side(s, i, to); }
             }
             if let Some((from, to)) = resp.moved {
-                if std::env::var_os("PC_DEBUG").is_some() { eprintln!("tab moved {from} -> {to}"); }
+                if debug() { eprintln!("tab moved {from} -> {to}"); }
                 let side = &mut self.sides[s];
                 let cur = side.active;
                 let p = side.tabs.remove(from);
@@ -328,6 +352,7 @@ impl PixelApp {
         if let Some((from, _)) = &self.drag
             && *from != s && ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) { ui.stroke_rounded(r.shrink(1.0), ui.theme().highlight, 2.0, 3.0); }
         for e in evs { self.panel_event(ui, s, e); }
+        self.history_menu(ui, s);
         // dropped files from other programs
         if ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) {
             let dropped = ui.take_dropped();
@@ -415,7 +440,11 @@ impl PixelApp {
     fn panel_event(&mut self, ui: &mut Ui, s: usize, e: PanelEvent) {
         match e {
             PanelEvent::Focus => { self.active = s; self.focus_list(ui); }
-            PanelEvent::Open(row) => { self.active = s; self.sides[s].cur_mut().select_row(row); self.open_current(ui); }
+            PanelEvent::Open(row) => {
+                // Enter runs what stands in the command line, only a double click opens the file then
+                if !self.cmdline.trim().is_empty() && !ui.input().is_double() { self.run_cmdline(ui, false); return; }
+                self.active = s; self.sides[s].cur_mut().select_row(row); self.open_current(ui); }
+            PanelEvent::TreeEnter => if !self.cmdline.trim().is_empty() { self.run_cmdline(ui, false); },
             PanelEvent::Context(row) => {
                 self.active = s;
                 if let Some(r) = row { self.sides[s].cur_mut().select_row(r); }
@@ -436,10 +465,12 @@ impl PixelApp {
             PanelEvent::Rename(e, n) => self.rename_entry(ui, s, e, n),
             PanelEvent::Error(m) => self.error(&m),
         }
-        // history popup lives here so it can reach the side index
+    }
+
+    fn history_menu(&mut self, ui: &mut Ui, s: usize) {
         let mut jump = None;
-        let hist: Vec<String> = self.sides[s].cur().history.clone();
-        let pos = self.sides[s].cur().hist_pos;
+        let p = self.sides[s].cur();
+        let (hist, pos) = (&p.history, p.hist_pos);
         ui.popup_menu(Id::new(("hist-menu", s)), |m| {
             for (i, h) in hist.iter().enumerate().rev() { if m.item_ex(h, "", true, Some(i == pos)) { jump = Some(i); } }
         });
@@ -673,8 +704,7 @@ impl App for PixelApp {
         self.context_menu(ui);
     }
     fn on_close(&mut self) -> bool {
-        if !self.jobs.is_empty() { return false; }
-        self.save_state();
+        if !self.on_close_check() { return false; }
         if config::b("confirm_exit") && self.dialogs.iter().all(|d| !d.is_exit_confirm()) { self.dialogs.push(Dialog::confirm_exit()); return false; }
         for c in crate::remote::connections() { crate::remote::unregister(&c); }
         true

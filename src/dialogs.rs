@@ -1,12 +1,12 @@
 //! Dialogs as state on a stack; the top one is drawn modally each frame.
-use crate::{app::PixelApp, archive, config, fileops::{Answer, Ask}, i18n::tr, remote, trf, util, vfs::Entry};
+use crate::{app::PixelApp, archive, config, fileops::{Answer, Ask, Op, Step}, i18n::tr, remote, trf, util, vfs::Entry};
 use pixelui::*;
 use std::io::{Read, Write};
 
 pub type Cb = Box<dyn FnOnce(&mut PixelApp, &mut Ui)>;
 pub type CbS = Box<dyn FnOnce(&mut PixelApp, &mut Ui, String)>;
 
-pub struct Dialog { pub id: Id, pub title: String, pub w: f32, pub h: f32, pub kind: Kind }
+pub struct Dialog { pub id: Id, pub title: String, pub w: f32, pub h: f32, pub kind: Kind, shown: bool }
 
 pub enum Kind {
     Message { text: String },
@@ -16,7 +16,7 @@ pub enum Kind {
     Copy { mv: bool, what: String, target: String, mask: String, entries: Vec<Entry>, first: bool },
     Drop { paths: Vec<String>, dest: String },
     Link { src: String, dst: String, symlink: bool },
-    Attributes { entries: Vec<Entry>, bits: [bool; 12], recursive: bool, date: String },
+    Attributes { entries: Vec<Entry>, bits: [bool; 12], recursive: bool, date: String, old_date: String },
     Properties { entries: Vec<Entry>, local: bool, size: Option<(u64, usize, usize)>, rx: Option<std::sync::mpsc::Receiver<(u64, usize, usize)>> },
     OpenWith { paths: Vec<String>, apps: Vec<(String, String)>, st: TableState, custom: String },
     Pack { sources: Vec<String>, base: String, archive: String, fmt: usize, mv: bool, each: bool, level: usize, password: String },
@@ -25,20 +25,21 @@ pub enum Kind {
     Split { path: String, dest: String, size: String, crc: bool },
     SelectGroup { select: bool, mask: String, first: bool },
     Hotlist { items: Vec<(String, String)>, st: TableState, name: String, path: String },
-    Network { proto: usize, host: String, port: String, user: String, password: String, path: String, st: TableState, trust: Option<String> },
+    Network { proto: usize, host: String, port: String, user: String, password: String, path: String, st: TableState, trust: Option<String>, wait: Option<Connecting> },
     Settings(Box<crate::settings::Settings>),
     Wizard(Box<crate::settings::Wizard>),
     Keyboard { st: TableState },
     About,
     Update { ver: String, url: String, never: bool },
     ConfirmExit,
+    Unsaved { text: String },
 }
 
 impl Dialog {
     fn new(title: &str, w: f32, h: f32, kind: Kind) -> Self {
         thread_local! { static N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
         let n = N.with(|c| { c.set(c.get() + 1); c.get() });
-        Dialog { id: Id::new(("dlg", n)), title: title.to_string(), w, h, kind }
+        Dialog { id: Id::new(("dlg", n)), title: title.to_string(), w, h, kind, shown: false }
     }
     pub fn message(title: &str, text: &str) -> Self {
         let lines = text.lines().count().max(1) as f32;
@@ -62,7 +63,7 @@ impl Dialog {
         let mut bits = [false; 12];
         for (i, b) in bits.iter_mut().enumerate() { *b = m & (1 << (11 - i)) != 0; }
         let date = chrono::DateTime::from_timestamp(entries[0].mtime.unwrap_or(0), 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
-        Self::new(&tr("Change attributes"), 480.0, 380.0, Kind::Attributes { entries, bits, recursive: false, date })
+        Self::new(&tr("Change attributes"), 480.0, 380.0, Kind::Attributes { entries, bits, recursive: false, old_date: date.clone(), date })
     }
     pub fn properties(entries: Vec<Entry>, local: bool) -> Self {
         let rx = local.then(|| {
@@ -102,7 +103,7 @@ impl Dialog {
         Self::new(&tr("Configure hotlist"), 620.0, 440.0, Kind::Hotlist { items, st: TableState::default(), name: String::new(), path: String::new() })
     }
     pub fn network() -> Self {
-        Self::new(&tr("Network connection"), 560.0, 400.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None })
+        Self::new(&tr("Network connection"), 560.0, 400.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None, wait: None })
     }
     pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
@@ -110,8 +111,13 @@ impl Dialog {
     pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 320.0, Kind::About) }
     pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 520.0, 200.0, Kind::Update { ver: ver.into(), url: url.into(), never: false }) }
     pub fn confirm_exit() -> Self { Self::new(&tr("Exit"), 360.0, 130.0, Kind::ConfirmExit) }
+    pub fn unsaved(text: &str) -> Self { let mut d = Self::message(&tr("Exit"), text); d.kind = Kind::Unsaved { text: text.to_string() }; d }
+    pub fn is_unsaved(&self) -> bool { matches!(self.kind, Kind::Unsaved { .. }) }
     pub fn is_exit_confirm(&self) -> bool { matches!(self.kind, Kind::ConfirmExit) }
 }
+
+/// A connection being made in the background.
+pub struct Connecting { rx: std::sync::mpsc::Receiver<Result<remote::Conn, String>>, spec: remote::RemoteSpec, url: String, shown: String }
 
 /// A form row: label left, widget rect right.
 pub fn row(ui: &mut Ui, label: &str, lw: f32) -> Rect {
@@ -130,37 +136,77 @@ fn buttons(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
     ui.dialog_buttons(r, &refs)
 }
 
-pub fn file_hash(path: &str, algo: &str) -> Result<String, String> {
+pub fn file_hash(path: &str, algo: &str, step: Step) -> Result<String, String> {
     use md5::Digest;
     let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let name = util::basename(path);
     let mut buf = vec![0u8; 1 << 20];
-    macro_rules! dig { ($h:expr) => {{ let mut h = $h; loop { let n = f.read(&mut buf).map_err(|e| e.to_string())?; if n == 0 { break; } h.update(&buf[..n]); } h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() }}; }
+    let mut each = |upd: &mut dyn FnMut(&[u8])| -> Result<(), String> {
+        loop { let n = f.read(&mut buf).map_err(|e| e.to_string())?; step(&name, n as u64)?; if n == 0 { return Ok(()); } upd(&buf[..n]); }
+    };
+    macro_rules! dig { ($h:expr) => {{ let mut h = $h; each(&mut |b| h.update(b))?; h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() }}; }
     Ok(match algo {
-        "crc32" => { let mut h = crc32fast::Hasher::new(); loop { let n = f.read(&mut buf).map_err(|e| e.to_string())?; if n == 0 { break; } h.update(&buf[..n]); } format!("{:08X}", h.finalize()) }
+        "crc32" => { let mut h = crc32fast::Hasher::new(); each(&mut |b| h.update(b))?; format!("{:08X}", h.finalize()) }
         "md5" => dig!(md5::Md5::new()), "sha1" => dig!(sha1::Sha1::new()), "sha256" => dig!(sha2::Sha256::new()), _ => dig!(sha2::Sha512::new()),
     })
 }
 
-pub fn verify_checksum_file(path: &str) -> String {
+/// Algorithm of a checksum file and its lines (file name, checksum).
+fn checksum_lines(path: &str) -> Result<(&'static str, Vec<(String, String)>), String> {
     let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
-    let algo = match ext.as_str() { "md5" => "md5", "sha1" | "sha" => "sha1", "sha256" => "sha256", "sha512" => "sha512", "sfv" => "crc32", _ => return tr("Unknown checksum file type.") };
+    let algo = match ext.as_str() { "md5" => "md5", "sha1" | "sha" => "sha1", "sha256" => "sha256", "sha512" => "sha512", "sfv" => "crc32", _ => return Err(tr("Unknown checksum file type.")) };
+    let text = String::from_utf8_lossy(&std::fs::read(path).map_err(|e| e.to_string())?).into_owned();
+    Ok((algo, text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';') && !l.starts_with('#')).map(|line| {
+        if algo == "crc32" { let (n, h) = line.rsplit_once(' ').unwrap_or((line, "")); (n.trim_end().to_string(), h.to_string()) }
+        else { let (h, n) = line.split_once(' ').unwrap_or((line, "")); (n.trim_start_matches([' ', '*']).to_string(), h.to_string()) }
+    }).collect()))
+}
+
+/// Bytes to read for [`verify_checksum_file`].
+pub fn checksum_total(path: &str) -> u64 {
     let base = util::parent_dir(path);
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    checksum_lines(path).map_or(0, |l| l.1.iter().filter_map(|(n, _)| std::fs::metadata(util::join(&base, n)).ok()).map(|m| m.len()).sum())
+}
+
+pub fn verify_checksum_file(path: &str, step: Step) -> Result<String, String> {
+    let (algo, lines) = checksum_lines(path)?;
+    let base = util::parent_dir(path);
     let (mut ok, mut bad, mut missing) = (0, 0, 0);
     let mut out = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';') && !l.starts_with('#')) {
-        let (name, h) = if algo == "crc32" { let (n, h) = line.rsplit_once(' ').unwrap_or((line, "")); (n.to_string(), h.to_string()) }
-            else { let (h, n) = line.split_once(' ').unwrap_or((line, "")); (n.trim_start_matches([' ', '*']).to_string(), h.to_string()) };
+    for (name, h) in lines {
         let fp = util::join(&base, &name);
         if !std::path::Path::new(&fp).is_file() { out.push(format!("MISSING {name}")); missing += 1; continue; }
-        match file_hash(&fp, algo) {
+        match file_hash(&fp, algo, step) {
             Ok(a) if a.eq_ignore_ascii_case(&h) => { out.push(format!("OK      {name}")); ok += 1; }
             Ok(_) => { out.push(format!("WRONG   {name}")); bad += 1; }
+            Err(e) if e == "Cancelled" => return Err(e),
             Err(e) => { out.push(format!("ERROR   {name}: {e}")); bad += 1; }
         }
     }
-    out.push(format!("\n{ok} OK, {bad} bad, {missing} missing"));
-    out.join("\n")
+    // the summary first: with many files the window only shows the beginning
+    out.insert(0, format!("{ok} OK, {bad} bad, {missing} missing\n"));
+    Ok(out.join("\n"))
+}
+
+/// Write checksum files for `files`: one called `single`, or one next to each file. Returns the text to show.
+fn create_checksums(files: &[String], algo: &str, single: Option<&str>, step: Step) -> Result<String, String> {
+    let ext = if algo == "crc32" { "sfv" } else { algo };
+    let base = util::parent_dir(&files[0]);
+    let line = |name: &str, h: &str| if algo == "crc32" { format!("{name} {h}\n") } else { format!("{h} *{name}\n") };
+    let (mut output, mut all) = (String::new(), String::new());
+    for f in files {
+        match file_hash(f, algo, step) {
+            Ok(h) => {
+                let l = line(&std::path::Path::new(f).strip_prefix(&base).map(|r| r.to_string_lossy().into_owned()).unwrap_or(util::basename(f)), &h);
+                output.push_str(&l); all.push_str(&l);
+                if single.is_none() { std::fs::write(format!("{f}.{ext}"), line(&util::basename(f), &h)).map_err(|e| format!("{f}.{ext}: {e}"))?; }
+            }
+            Err(e) if e == "Cancelled" => return Err(e),
+            Err(e) => output.push_str(&format!("ERROR {f}: {e}\n")),
+        }
+    }
+    if let Some(name) = single { std::fs::write(format!("{name}.{ext}"), all).map_err(|e| format!("{name}.{ext}: {e}"))?; }
+    Ok(output)
 }
 
 fn parse_size(s: &str) -> Option<u64> {
@@ -169,44 +215,67 @@ fn parse_size(s: &str) -> Option<u64> {
     num.replace(',', ".").parse::<f64>().ok().map(|n| (n * mul as f64) as u64).filter(|n| *n > 0)
 }
 
-pub fn split_file(path: &str, dest: &str, part: u64, write_crc: bool) -> Result<usize, String> {
-    let total = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    let n = total.div_ceil(part).max(1) as usize;
-    let base = util::join(dest, &util::basename(path));
-    let mut fi = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut crc = crc32fast::Hasher::new();
-    let mut buf = vec![0u8; 1 << 20];
-    for i in 0..n {
-        let mut fo = std::fs::File::create(format!("{base}.{:03}", i + 1)).map_err(|e| e.to_string())?;
-        let mut rem = part;
-        while rem > 0 {
-            let k = fi.read(&mut buf[..rem.min(1 << 20) as usize]).map_err(|e| e.to_string())?;
-            if k == 0 { break; }
-            crc.update(&buf[..k]); fo.write_all(&buf[..k]).map_err(|e| e.to_string())?; rem -= k as u64;
-        }
+/// Copy up to `max` bytes, adding them to the checksum.
+fn pump(fi: &mut std::fs::File, fo: &mut std::fs::File, max: u64, crc: &mut crc32fast::Hasher, buf: &mut [u8], name: &str, step: Step) -> Result<(), String> {
+    let mut rem = max;
+    while rem > 0 {
+        let k = fi.read(&mut buf[..rem.min(1 << 20) as usize]).map_err(|e| e.to_string())?;
+        if k == 0 { break; }
+        crc.update(&buf[..k]); fo.write_all(&buf[..k]).map_err(|e| e.to_string())?; rem -= k as u64;
+        step(name, k as u64)?;
     }
-    if write_crc { std::fs::write(format!("{base}.crc"), format!("filename={}\nsize={total}\ncrc32={:08X}\n", util::basename(path), crc.finalize())).map_err(|e| e.to_string())?; }
-    Ok(n)
+    Ok(())
 }
 
-pub fn combine_files(first: &str, dest: &str) -> Result<String, String> {
+/// Existing files are never replaced; after an error or a cancel the new parts are removed.
+pub fn split_file(path: &str, dest: &str, part: u64, write_crc: bool, step: Step) -> Result<usize, String> {
+    let total = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let n = total.div_ceil(part).max(1) as usize;
+    if n > 9999 { return Err(trf!("That would be %d parts. Please choose a larger part size.", n)); }
+    let base = util::join(dest, &util::basename(path));
+    let mut made = Vec::new();
+    let r = (|| {
+        let mut fi = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut crc = crc32fast::Hasher::new();
+        let mut buf = vec![0u8; 1 << 20];
+        for i in 0..n {
+            let p = format!("{base}.{:03}", i + 1);
+            let mut fo = std::fs::File::create_new(&p).map_err(|e| format!("{p}: {e}"))?;
+            made.push(p.clone());
+            pump(&mut fi, &mut fo, part, &mut crc, &mut buf, &util::basename(&p), step)?;
+        }
+        // a part of an older, longer series would be taken for the next one when combining
+        let next = format!("{base}.{:03}", n + 1);
+        if std::path::Path::new(&next).exists() { return Err(format!("{next}: {}", std::io::Error::from(std::io::ErrorKind::AlreadyExists))); }
+        if write_crc { std::fs::write(format!("{base}.crc"), format!("filename={}\nsize={total}\ncrc32={:08X}\n", util::basename(path), crc.finalize())).map_err(|e| e.to_string())?; }
+        Ok(n)
+    })();
+    if r.is_err() { for p in &made { let _ = std::fs::remove_file(p); } }
+    r
+}
+
+/// Name without ".001" and the existing parts.
+pub fn parts_of(first: &str) -> (String, Vec<String>) {
     let b = first.as_bytes();
-    let stem = if first.len() > 4 && b[first.len() - 4] == b'.' && first[first.len() - 3..].chars().all(|c| c.is_ascii_digit()) { first[..first.len() - 4].to_string() } else { first.to_string() };
-    let parts: Vec<String> = (1..).map(|i| format!("{stem}.{i:03}")).take_while(|p| std::path::Path::new(p).exists()).collect();
+    let stem = if b.len() > 4 && b[b.len() - 4] == b'.' && b[b.len() - 3..].iter().all(u8::is_ascii_digit) { first[..first.len() - 4].to_string() } else { first.to_string() };
+    let parts = (1..).map(|i| format!("{stem}.{i:03}")).take_while(|p| std::path::Path::new(p).exists()).collect();
+    (stem, parts)
+}
+
+pub fn combine_files(first: &str, dest: &str, step: Step) -> Result<String, String> {
+    let (stem, parts) = parts_of(first);
     if parts.is_empty() { return Err(tr("No part files (*.001, *.002…) found.")); }
     let (mut out_name, mut expected) = (util::basename(&stem), None);
     if let Ok(t) = std::fs::read_to_string(format!("{stem}.crc")) {
-        for l in t.lines() { match l.trim().split_once('=') { Some(("filename", v)) if !v.trim().is_empty() => { let n = util::basename(v.trim().trim_end_matches(['/', '\\'])); if !n.is_empty() && n != ".." && n != "." && !n.contains(['/', '\\']) { out_name = n; } } Some(("crc32", v)) => expected = Some(v.to_uppercase()), _ => {} } }
+        for l in t.lines() { match l.trim_start_matches('\u{feff}').split_once('=') { Some(("filename", v)) if !v.trim().is_empty() => { let n = util::basename(v.trim_end_matches(['/', '\\'])); if !n.is_empty() && n != ".." && n != "." && !n.contains(['/', '\\']) { out_name = n; } } Some(("crc32", v)) => expected = Some(v.trim().to_uppercase()), _ => {} } }
     }
     let target = util::join(dest, &out_name);
     if std::path::Path::new(&target).exists() { return Err(trf!("%s exists. Overwrite?", target)); }
-    let mut fo = std::fs::File::create(&target).map_err(|e| e.to_string())?;
+    let mut fo = std::fs::File::create_new(&target).map_err(|e| e.to_string())?;
     let mut crc = crc32fast::Hasher::new();
     let mut buf = vec![0u8; 1 << 20];
-    for p in &parts {
-        let mut fi = std::fs::File::open(p).map_err(|e| e.to_string())?;
-        loop { let k = fi.read(&mut buf).map_err(|e| e.to_string())?; if k == 0 { break; } crc.update(&buf[..k]); fo.write_all(&buf[..k]).map_err(|e| e.to_string())?; }
-    }
+    let r = parts.iter().try_for_each(|p| { let mut fi = std::fs::File::open(p).map_err(|e| format!("{p}: {e}"))?; pump(&mut fi, &mut fo, u64::MAX, &mut crc, &mut buf, &util::basename(p), step) });
+    if let Err(e) = r { drop(fo); let _ = std::fs::remove_file(&target); return Err(e); }
     let got = format!("{:08X}", crc.finalize());
     Ok(match expected { Some(e) if e != got => tr("CRC error! The file is corrupt."), Some(_) => format!("{}\n{target}", tr("Done – CRC correct.")), None => target })
 }
@@ -250,6 +319,18 @@ impl PixelApp {
         if let Kind::RunNow(cb) = &mut d.kind { if let Some(cb) = cb.take() { cb(self, ui); } return; }
         let (id, title, w, h) = (d.id, d.title.clone(), d.w, d.h);
         let mut after: Option<Cb> = None;
+        if !std::mem::replace(&mut d.shown, true) {
+            // the keyboard goes to the field that is changed most often (the other dialogs do this themselves)
+            let field = match &d.kind {
+                Kind::Pack { archive, .. } => Some(("pack-target", archive, false)), Kind::Unpack { dest, .. } => Some(("unpack-dest", dest, false)),
+                Kind::Link { dst, .. } => Some(("link-dst", dst, false)), Kind::Split { size, .. } => Some(("split-size", size, true)),
+                Kind::Network { host, .. } => Some(("net-host", host, true)), _ => None,
+            };
+            if let Some((id, text, all)) = field {
+                let (id, n) = (Id::new(id), text.chars().count());
+                ui.request_focus(id); ui.text_edit_select(id, if all { 0 } else { n }, n);
+            }
+        }
         let keep = ui.modal(id, &title, w, h, |ui| self.dialog_body(ui, &mut d.kind, &mut after));
         if keep { self.dialogs.push(d); }
         if let Some(cb) = after { cb(self, ui); }
@@ -281,6 +362,8 @@ impl PixelApp {
     fn draw_jobs(&mut self, ui: &mut Ui) {
         let Some(idx) = self.jobs.len().checked_sub(1) else { return };
         let st = self.jobs[idx].0.state();
+        // no flashing window for work that is done at once
+        if st.ask.is_none() && self.jobs[idx].0.started.elapsed().as_millis() < 200 { return; }
         let title = self.jobs[idx].0.title.clone();
         let paused = self.jobs[idx].0.is_paused();
         let mut answer = None; let mut cancel = false; let mut pause = false; let mut newname: Option<String> = None;
@@ -422,7 +505,7 @@ impl PixelApp {
                     Some(_) => false, None => true,
                 }
             }
-            Kind::Attributes { entries, bits, recursive, date } => {
+            Kind::Attributes { entries, bits, recursive, date, old_date } => {
                 let r = ui.take_top(ui.row_height()); ui.label(r, &crate::cmds::what(entries));
                 ui.take_top(6.0);
                 if cfg!(unix) {
@@ -444,11 +527,13 @@ impl PixelApp {
                 match buttons(ui, &["OK", "Cancel"]) {
                     Some(0) => {
                         let m: u32 = bits.iter().enumerate().map(|(i, b)| if *b { 1 << (11 - i) } else { 0 }).sum();
-                        let mt = chrono::NaiveDateTime::parse_from_str(date.trim(), "%Y-%m-%d %H:%M:%S").ok().and_then(|n| n.and_local_timezone(chrono::Local).single()).map(|t| t.timestamp());
+                        // untouched: every file keeps its own date
+                        let mt = if date == old_date { None } else { chrono::NaiveDateTime::parse_from_str(date.trim(), "%Y-%m-%d %H:%M:%S").ok().and_then(|n| n.and_local_timezone(chrono::Local).single()).map(|t| t.timestamp()) };
                         let mut errs = Vec::new();
                         let mut paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
                         if *recursive { let mut more = Vec::new(); for p in &paths { if std::path::Path::new(p).is_dir() { let mut st = vec![p.clone()]; while let Some(x) = st.pop() { if let Ok(rd) = std::fs::read_dir(&x) { for e in rd.flatten() { if e.file_type().is_ok_and(|t| t.is_symlink()) { continue; } let s = e.path().to_string_lossy().into_owned(); if e.file_type().is_ok_and(|t| t.is_dir()) { st.push(s.clone()); } more.push(s); } } } } } paths.extend(more); }
-                        for p in &paths {
+                        // contents first: a folder that becomes read-only or closed cannot be entered afterwards
+                        for p in paths.iter().rev() {
                             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let is_dir = std::path::Path::new(p).is_dir(); let mm = if is_dir && !*recursive || !is_dir { m } else { m | ((m & 0o444) >> 2) }; if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
                             #[cfg(windows)] { if let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
                             if let Some(t) = mt && let Err(e) = util::set_mtime_secs(p, t) { errs.push(format!("{p}: {e}")); }
@@ -527,7 +612,7 @@ impl PixelApp {
                     Some(0) => {
                         let (s, b, a, f, m, e, l, p) = (sources.clone(), base.clone(), arc.clone(), archive::PACK_FORMATS[*fmt].to_string(), *mv, *each, *level as u32, (!password.is_empty()).then(|| password.clone()));
                         *after = Some(Box::new(move |app, _| {
-                            if e { let dir = util::parent_dir(&a); for src in s { let t = util::join(&dir, &format!("{}.{f}", util::basename(&src))); app.do_pack(vec![src], b.clone(), t, f.clone(), m, l, p.clone()); } }
+                            if e { let dir = util::parent_dir(&a); app.do_pack_each(s.into_iter().map(|src| Op::Pack { archive: util::join(&dir, &format!("{}.{f}", util::basename(&src))), sources: vec![src], base: b.clone(), fmt: f.clone(), mv: m, level: l, password: p.clone() }).collect()); }
                             else { app.do_pack(s, b, a, f, m, l, p); }
                         }));
                         false
@@ -567,21 +652,14 @@ impl PixelApp {
                 ui.rect = b;
                 match buttons(ui, &["Create", "Close"]) {
                     Some(0) => {
-                        let a = algos[*algo];
-                        let ext = if a == "crc32" { "sfv" } else { a };
-                        let base = util::parent_dir(&files[0]);
-                        let mut lines = Vec::new();
-                        output.clear();
-                        for f in files.iter() {
-                            match file_hash(f, a) {
-                                Ok(h) => { let rel = std::path::Path::new(f).strip_prefix(&base).map(|r| r.to_string_lossy().into_owned()).unwrap_or(util::basename(f)); let l = if a == "crc32" { format!("{rel} {h}") } else { format!("{h} *{rel}") }; output.push_str(&l); output.push('\n'); lines.push((f.clone(), l, rel)); }
-                                Err(e) => { output.push_str(&format!("ERROR {f}: {e}\n")); }
-                            }
-                        }
-                        let res = if *single { std::fs::write(format!("{name}.{ext}"), lines.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join("\n") + "\n").map_err(|e| e.to_string()) }
-                            else { lines.iter().try_for_each(|(f, l, rel)| std::fs::write(format!("{f}.{ext}"), l.replace(rel.as_str(), &util::basename(f)) + "\n").map_err(|e| e.to_string())) };
-                        output.push_str(&match res { Ok(()) => "\nDone.".to_string(), Err(e) => format!("ERROR while writing: {e}") });
-                        *after = Some(Box::new(|app, _| app.refresh_all()));
+                        let (a, f, one) = (algos[*algo], files.clone(), single.then(|| name.clone()));
+                        *after = Some(Box::new(move |app, _| {
+                            let total = f.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+                            app.start_task("Create checksums (CRC32, MD5, SHA)", total, move |step| create_checksums(&f, a, one.as_deref(), step), |app, text| {
+                                if let Some(Kind::Checksum { output, .. }) = app.dialogs.last_mut().map(|d| &mut d.kind) { *output = format!("{text}\n{}", tr("Done.")); }
+                                app.refresh_all();
+                            });
+                        }));
                         true
                     }
                     Some(_) => false, None => true,
@@ -597,8 +675,11 @@ impl PixelApp {
                 match buttons(ui, &["OK", "Cancel"]) {
                     Some(0) => {
                         let Some(n) = parse_size(size) else { return true };
-                        let res = split_file(path, dest, n, *crc);
-                        *after = Some(Box::new(move |app, _| { match res { Ok(k) => app.message(&tr("Split file"), &trf!("%d part(s) created.", k)), Err(e) => app.error(&e) } app.refresh_all(); }));
+                        let (p, d, c) = (path.clone(), dest.clone(), *crc);
+                        *after = Some(Box::new(move |app, _| {
+                            let total = std::fs::metadata(&p).map_or(0, |m| m.len());
+                            app.start_task("Split file", total, move |step| split_file(&p, &d, n, c, step).map(|k| trf!("%d part(s) created.", k)), |app, m| { app.message(&tr("Split file"), m); app.refresh_all(); });
+                        }));
                         false
                     }
                     Some(_) => false, None => true,
@@ -642,7 +723,20 @@ impl PixelApp {
                     Some(_) => false, None => true,
                 }
             }
-            Kind::Network { proto, host, port, user, password, path, st, trust } => {
+            Kind::Network { proto, host, port, user, password, path, st, trust, wait } => {
+                if let Some(c) = wait {
+                    let r = ui.take_top(60.0);
+                    ui.label_wrapped(r, &format!("{} {} …", tr("Connect"), c.shown), fg);
+                    if buttons(ui, &["Cancel"]).is_some() || ui.key(Key::Escape, Mods::NONE) { *wait = None; return true; }
+                    let res = match c.rx.try_recv() { Ok(r) => r, Err(std::sync::mpsc::TryRecvError::Empty) => return true, Err(_) => Err(tr("Connection failed")) };
+                    let c = wait.take().unwrap();
+                    let a = self.active;
+                    return match res.and_then(|conn| { remote::register(c.spec, conn); self.set_location_checked(a, &c.url) }) {
+                        Ok(()) => { config::push_history("net_history", &c.shown, 20); config::save(); false }
+                        Err(e) if e.starts_with(remote::UNKNOWN_HOST) => { *trust = Some(e[remote::UNKNOWN_HOST.len()..].to_string()); true }
+                        Err(e) => { self.dialogs.push(Dialog::message(&tr("Connection failed"), &e)); true }
+                    };
+                }
                 if let Some(fp) = trust.clone() {
                     let r = ui.take_top(120.0);
                     ui.label_wrapped(r, &format!("{}\n\nSHA256: {fp}\n\n{}", tr("The server is unknown (not in ~/.ssh/known_hosts)."), tr("Trust this server and save its key?")), fg);
@@ -680,12 +774,13 @@ impl PixelApp {
                     let pth = if path.starts_with('/') { path.clone() } else { format!("/{path}") };
                     let url = format!("{scheme}://{u}{}{p}{}", host.trim(), remote::percent_encode(&pth, true));
                     let shown = format!("{scheme}://{}{}{p}{}", if user.is_empty() { String::new() } else { format!("{}@", remote::percent_encode(user, false)) }, host.trim(), pth);
-                    let a = self.active;
-                    match self.set_location_checked(a, &url) {
-                        Ok(()) => { config::push_history("net_history", &shown, 20); config::save(); return false; }
-                        Err(e) if e.starts_with(remote::UNKNOWN_HOST) => { *trust = Some(e[remote::UNKNOWN_HOST.len()..].to_string()); return true; }
-                        Err(e) => { self.dialogs.push(Dialog::message(&tr("Connection failed"), &e)); return true; }
-                    }
+                    let spec = match remote::parse_url(&url) { Ok(x) => x.0, Err(e) => { self.dialogs.push(Dialog::message(&tr("Connection failed"), &e)); return true; } };
+                    // connecting may take long: the window stays usable
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let (s2, w) = (spec.clone(), self.waker.clone());
+                    std::thread::spawn(move || { let _ = tx.send(s2.connect()); w.wake(); });
+                    *wait = Some(Connecting { rx, spec, url, shown });
+                    return true;
                 }
                 b.is_none()
             }
@@ -727,6 +822,11 @@ impl PixelApp {
                     config::save();
                 }
                 match choice { Some(0) => { util::open_default(url); false } Some(_) => false, None => true }
+            }
+            Kind::Unsaved { text } => {
+                let r = ui.rect; let (_, body) = r.cut_bottom(ui.row_height() + 14.0);
+                ui.label_wrapped(body, text, fg);
+                match buttons(ui, &["Yes", "No"]) { Some(0) => { self.save_state(); ui.quit(); false } Some(_) => false, None => true }
             }
             Kind::ConfirmExit => {
                 let r = ui.take_top(40.0); ui.label(r, &tr("Exit PixelCommander?"));

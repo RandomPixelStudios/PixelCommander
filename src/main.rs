@@ -38,6 +38,7 @@ fn main() {
     let mut spec = pixelui::WindowSpec::new("PixelCommander", w, h).app_id("pixelcommander").maximized(config::b("maximized"));
     if let Some((iw, ih, rgba)) = icons::app_icon() { spec = spec.icon(iw, ih, rgba); }
     let theme = match config::s("theme").as_str() { "dark" => pixelui::Theme::dark(), "light" => pixelui::Theme::light(), _ => pixelui::Theme::system() };
+    std::thread::spawn(|| archive::clean_temp(&std::env::temp_dir(), 7));
     let first_start = !config::b("setup_done") && !config::config_file().exists();
     pixelui::run(spec, theme, move |waker| {
         let mut app = app::PixelApp::new(waker, &args);

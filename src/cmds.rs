@@ -36,6 +36,8 @@ impl PixelApp {
         self.message(&tr(what_), &tr("This function is only available in local folders."));
         false
     }
+    /// Like [`Self::need_local`], but search results are fine too: they are real files.
+    fn need_files(&mut self, what_: &str) -> bool { self.ap().fs.is_local() || self.need_local(self.active, what_) }
 
     // ------------------------------------------------------------ opening
     pub fn open_current(&mut self, ui: &mut Ui) {
@@ -45,7 +47,7 @@ impl PixelApp {
         match self.ap().fs.clone() {
             Fs::Archive(_) | Fs::Remote(_) => {
                 if e.is_dir { let loc = self.ap().fs.display(&e.path); if let Err(err) = self.set_location_checked(a, &loc) { self.error(&err); } }
-                else { self.open_member(ui, &e, false); }
+                else { self.with_member(&e, |_, p| { util::open_default(p); }); }
             }
             _ => {
                 if e.is_dir { if let Err(err) = self.set_location_checked(a, &e.path) { self.error(&err); } }
@@ -54,13 +56,21 @@ impl PixelApp {
         }
     }
 
-    fn extract_member(&mut self, e: &Entry) -> Option<String> {
-        let r = match &self.ap().fs { Fs::Archive(a) => a.extract_temp(&e.path), Fs::Remote(r) => r.extract_temp(&e.path), _ => Ok(e.path.clone()) };
-        match r { Ok(p) => Some(p), Err(err) => { self.message(&tr("Archive"), &err); None } }
+    /// Longer work in the background with a progress window; `done` gets the result text.
+    pub fn start_task(&mut self, title: &str, total: u64, f: impl FnOnce(crate::fileops::Step) -> Result<String, String> + Send + 'static, done: impl FnOnce(&mut PixelApp, &str) + 'static) {
+        let job = Job::task(&tr(title), self.waker.clone(), total, f);
+        let mut done = Some(done);
+        self.jobs.push((job, Box::new(move |app, ok, msg| if ok && let Some(d) = done.take() { d(app, msg) })));
     }
 
-    fn open_member(&mut self, _ui: &mut Ui, e: &Entry, view: bool) {
-        if let Some(p) = self.extract_member(e) { if view { self.view_file(&p, vec![p.clone()]); } else { util::open_default(&p); } }
+    /// Give `then` a local file with the contents of `e` (taken out of the archive or downloaded first).
+    fn with_member(&mut self, e: &Entry, then: impl FnOnce(&mut PixelApp, &str) + 'static) {
+        let inner = e.path.clone();
+        match &self.ap().fs {
+            Fs::Archive(a) => { let arc = a.archive.clone(); self.start_task("Unpack", 0, move |step| { step(&util::basename(&inner), 0)?; archive::ArchiveFs::open(&arc)?.extract_temp(&inner) }, then); }
+            Fs::Remote(r) => { let spec = r.spec.clone(); self.start_task("Download", e.size, move |step| crate::remote::fetch_temp(&spec, &inner, step), then); }
+            _ => then(self, &inner),
+        }
     }
 
     pub fn open_file(&mut self, ui: &mut Ui, path: &str) {
@@ -88,7 +98,7 @@ impl PixelApp {
 
     pub fn view_file(&mut self, path: &str, siblings: Vec<String>) {
         let ext = config::s("viewer");
-        if !ext.is_empty() { util::run_command_template(&ext, Some(path), None); return; }
+        if !ext.is_empty() { util::run_command_template(&ext, Some(path), Some(&util::parent_dir(path))); return; }
         if crate::icons::is_image(path) && config::b("internal_image_viewer") { self.win.open_image(path, siblings); return; }
         self.win.open_lister(path, siblings);
     }
@@ -108,7 +118,7 @@ impl PixelApp {
                 if std::fs::symlink_metadata(&dst).is_ok() && !util::same_file(&dst, &e.path) { Err(trf!("%s exists. Overwrite?", new_name)) }
                 else { std::fs::rename(&e.path, &dst).map_err(|x| x.to_string()) }
             }
-            Fs::Remote(r) => { let dst = crate::remote::join(&crate::remote::parent(&e.path), &new_name); r.with(|c| c.rename(&e.path, &dst)) }
+            Fs::Remote(r) => { let dst = crate::remote::join(&crate::remote::parent(&e.path), &new_name); r.with(|c| if dst != e.path && c.exists(&dst).is_some() { Err(trf!("%s exists. Overwrite?", new_name)) } else { c.rename(&e.path, &dst) }) }
             _ => Err(tr("Renaming is not possible here.")),
         };
         match res {
@@ -174,15 +184,15 @@ impl PixelApp {
             "cm_ImageView" => {
                 let Some(e) = self.ap().current().cloned().filter(|e| !e.is_up() && !e.is_dir) else { return };
                 if self.ap().fs.is_local() { let s = self.siblings(); self.win.open_image(&e.path, s); }
-                else if let Some(p) = self.extract_member(&e) { self.win.open_image(&p, vec![p.clone()]); }
+                else { self.with_member(&e, |app, p| app.win.open_image(p, vec![p.to_string()])); }
             }
             "cm_Edit" => {
                 let Some(e) = self.ap().current().cloned().filter(|e| !e.is_up() && !e.is_dir) else { return };
                 match self.ap().fs.clone() {
-                    Fs::Archive(_) | Fs::Remote(_) => if let Some(p) = self.extract_member(&e) {
-                        self.message(&tr("Archive"), &(tr("The file was unpacked to a temporary folder.\nChanges are not written back to the archive:\n") + &p));
-                        self.open_editor(&p);
-                    },
+                    Fs::Archive(_) | Fs::Remote(_) => self.with_member(&e, |app, p| {
+                        app.message(&tr("Archive"), &(tr("The file was unpacked to a temporary folder.\nChanges are not written back to the archive:\n") + p));
+                        app.open_editor(p);
+                    }),
                     _ => self.open_editor(&e.path),
                 }
             }
@@ -234,10 +244,12 @@ impl PixelApp {
             "cm_PackFiles" => self.cmd_pack(),
             "cm_UnpackFiles" => self.cmd_unpack(),
             "cm_TestArchive" => {
+                if !self.need_files("Test archive") { return; }
                 let sel: Vec<Entry> = self.ap().selected(false).into_iter().filter(|e| !e.is_dir && archive::is_archive_name(&e.name)).collect();
                 if sel.is_empty() { self.message(&tr("Test archive"), &tr("Please select one or more archives.")); return; }
-                let r: Vec<String> = sel.iter().map(|e| archive::test(&e.path)).collect();
-                self.message(&tr("Test archive"), &r.join("\n"));
+                let total = sel.iter().map(|e| e.size).sum();
+                self.start_task("Test archive", total, move |step| Ok(sel.iter().map(|e| archive::test(&e.path, &mut *step)).collect::<Result<Vec<_>, _>>()?.join("\n")),
+                    |app, r| app.message(&tr("Test archive"), r));
             }
             "cm_CompareFilesByContent" => {
                 let mut sel: Vec<String> = self.ap().marked_entries().into_iter().filter(|e| !e.is_dir).map(|e| e.path).collect();
@@ -256,9 +268,10 @@ impl PixelApp {
             }
             "cm_CRCCreate" => { if !self.need_local(a, "Create checksums (MD5/SHA)…") { return; } let sel: Vec<String> = self.ap().selected(false).into_iter().filter(|e| !e.is_dir).map(|e| e.path).collect(); if !sel.is_empty() { self.dialogs.push(Dialog::checksum_create(sel)); } }
             "cm_CRCVerify" => {
+                if !self.need_files("Verify checksums") { return; }
                 let Some(e) = self.ap().current().cloned().filter(|e| !e.is_dir && !e.is_up()) else { return };
-                let r = crate::dialogs::verify_checksum_file(&e.path);
-                self.message(&tr("Verify checksums"), &r);
+                self.start_task("Verify checksums", crate::dialogs::checksum_total(&e.path), move |step| crate::dialogs::verify_checksum_file(&e.path, step),
+                    |app, r| app.message(&tr("Verify checksums"), r));
             }
             "cm_SplitFile" => {
                 if !self.need_local(a, "Split file…") { return; }
@@ -267,9 +280,11 @@ impl PixelApp {
                 self.dialogs.push(Dialog::split(&e.path, &dest));
             }
             "cm_CombineFiles" => {
+                if !self.need_files("Combine files") { return; }
                 let Some(e) = self.ap().current().cloned().filter(|e| !e.is_dir && !e.is_up()) else { return };
                 let dest = self.op().local_dir().unwrap_or_else(|| self.ap().cwd());
-                match crate::dialogs::combine_files(&e.path, &dest) { Ok(m) => { self.message(&tr("Combine files"), &m); self.refresh_all(); } Err(m) => self.error(&m) }
+                self.start_task("Combine files", crate::dialogs::parts_of(&e.path).1.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum(),
+                    move |step| crate::dialogs::combine_files(&e.path, &dest, step), |app, m| { app.message(&tr("Combine files"), m); app.refresh_all(); });
             }
             "cm_CalcSpace" => {
                 let p = self.ap_mut();
@@ -297,8 +312,8 @@ impl PixelApp {
             "cm_CopyFullNamesToClip" => { let s: Vec<String> = self.ap().selected(false).into_iter().map(|e| self.ap().fs.display(&e.path)).collect(); set_clipboard(&s.join(if cfg!(windows) { "\r\n" } else { "\n" })); }
             "cm_CompareDirs" => self.cmd_compare_dirs(),
             // ---- commands
-            "cm_SearchFor" => { let start = self.ap().location_text(); self.win.open_search(&start); }
-            "cm_SyncDirs" => { let (l, r) = (self.sides[0].cur().location_text(), self.sides[1].cur().location_text()); self.win.open_sync(&l, &r); }
+            "cm_SearchFor" => { let start = match &self.ap().fs { Fs::Results(r) => r.base.clone(), Fs::Archive(x) => util::parent_dir(&x.archive), _ => self.ap().cwd() }; self.win.open_search(&start); }
+            "cm_SyncDirs" => { if !(self.need_local(0, "Synchronize folders") && self.need_local(1, "Synchronize folders")) { return; } let (l, r) = (self.sides[0].cur().location_text(), self.sides[1].cur().location_text()); self.win.open_sync(&l, &r); }
             "cm_DirHotlist" => ui.open_popup_at_mouse(Id::new("hotlist-menu")),
             "cm_ConfigHotlist" => self.dialogs.push(Dialog::hotlist()),
             "cm_SwapPanels" => { self.sides.swap(0, 1); self.sides[0].key = "left"; self.sides[1].key = "right"; self.active = 1 - self.active; }
@@ -391,6 +406,13 @@ impl PixelApp {
 
     pub fn on_close_check(&mut self) -> bool {
         if !self.jobs.is_empty() { self.message(&tr("Exit"), &tr("File operations are still running.")); return false; }
+        let unsaved = self.win.unsaved();
+        if !unsaved.is_empty() {
+            if self.dialogs.iter().all(|d| !d.is_unsaved()) {
+                self.dialogs.push(Dialog::unsaved(&trf!("Unsaved changes in the editor:\n%s\n\nExit without saving?", unsaved.join("\n"))));
+            }
+            return false;
+        }
         self.save_state();
         true
     }
@@ -400,7 +422,7 @@ impl PixelApp {
         match self.ap().fs.clone() {
             Fs::Archive(_) | Fs::Remote(_) => {
                 if e.is_dir { if matches!(self.ap().fs, Fs::Remote(_)) { self.ap_mut().calc_dir_sizes(vec![e.name.clone()]); } return; }
-                if let Some(p) = self.extract_member(&e) { self.view_file(&p, vec![p.clone()]); }
+                self.with_member(&e, |app, p| app.view_file(p, vec![p.to_string()]));
             }
             _ => {
                 if e.is_dir { self.ap_mut().calc_dir_sizes(vec![e.name.clone()]); return; }
@@ -517,7 +539,7 @@ impl PixelApp {
             (if base == "*.*" || base == "*" { util::parent_dir(&target) } else { util::strip_sep(&target) }, None)
         } else if entries.len() == 1 { (util::parent_dir(&target), Some(base)) } else { (target.clone(), None) };
         match src.fs.clone() {
-            Fs::Archive(arc) => { let inner = src.inner.clone(); self.start_op("Unpack", Op::Extract { archive: arc.archive.clone(), inner: entries.iter().map(|e| e.path.clone()).collect(), base: inner, dest }); return; }
+            Fs::Archive(arc) => { let inner = src.inner.clone(); self.start_op("Unpack", Op::Extract { archive: arc.archive.clone(), inner: entries.iter().map(|e| e.path.clone()).collect(), base: inner, dest, new_name, mask: (!mask.trim().is_empty()).then_some(mask) }); return; }
             Fs::Remote(r) => { self.ap_mut().marked.clear(); self.start_op("Download", Op::FtpDownload { spec: r.spec.clone(), items: entries.iter().map(|e| (e.path.clone(), e.is_dir && !e.is_link)).collect(), dest, new_name }); return; }
             _ => {}
         }
@@ -576,9 +598,18 @@ impl PixelApp {
         self.ap_mut().marked.clear();
         self.start_op("Pack", Op::Pack { sources, base, archive: archive_, fmt, mv, level, password });
     }
+    /// Pack every source into its own archive, one after the other.
+    pub fn do_pack_each(&mut self, mut ops: std::collections::VecDeque<Op>) {
+        self.ap_mut().marked.clear();
+        let Some(op) = ops.pop_front() else { return };
+        self.start_job("Pack", op, move |app, _, msg| {
+            app.refresh_all();
+            if msg != "Cancelled" { app.do_pack_each(std::mem::take(&mut ops)); }
+        });
+    }
     pub fn do_unpack(&mut self, archives: Vec<String>, dest: String, separate: bool, mask: Option<String>, inner: Option<(Vec<String>, String)>) {
         match inner {
-            Some((paths, base)) => self.start_op("Unpack", Op::Extract { archive: archives[0].clone(), inner: paths, base, dest }),
+            Some((paths, base)) => self.start_op("Unpack", Op::Extract { archive: archives[0].clone(), inner: paths, base, dest, new_name: None, mask }),
             None => self.start_op("Unpack", Op::Unpack { archives, dest, separate, mask }),
         }
     }
