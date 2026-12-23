@@ -240,14 +240,22 @@ impl Lister {
 
 // ---------------------------------------------------------------- image viewer
 
-pub struct ImageWin { id: u64, files: Vec<String>, idx: usize, img: Option<Result<Image, String>>, zoom: Option<f32>, rot: u8, pan: (f32, f32) }
+pub struct ImageWin { id: u64, files: Vec<String>, idx: usize, img: Option<Result<Image, String>>, zoom: Option<f32>, rot: u8, pan: (f32, f32),
+    /// `pan` when the mouse button went down
+    pan_from: Option<(f32, f32)> }
+
+/// Limits how far a picture of `size` is moved from the middle of the window, so that a part of it always stays in sight.
+fn keep_visible(pan: f32, size: f32, window: f32) -> f32 {
+    let max = ((size + window) / 2.0 - size.min(window).min(80.0)).max(0.0);
+    pan.clamp(-max, max)
+}
 
 impl ImageWin {
     fn new(id: u64, path: &str, siblings: Vec<String>) -> Self {
         let mut files: Vec<String> = siblings.into_iter().filter(|f| icons::is_image(f)).collect();
         if !files.iter().any(|f| f == path) { files = vec![path.to_string()]; }
         let idx = files.iter().position(|f| f == path).unwrap_or(0);
-        ImageWin { id, files, idx, img: None, zoom: None, rot: 0, pan: (0.0, 0.0) }
+        ImageWin { id, files, idx, img: None, zoom: None, rot: 0, pan: (0.0, 0.0), pan_from: None }
     }
     fn turned(&self) -> Option<image::RgbaImage> {
         use image::imageops::{rotate90, rotate180, rotate270};
@@ -295,7 +303,12 @@ impl ImageWin {
             let z = self.zoom.unwrap_or(fit.0 / img.width() as f32);
             let (w, h) = (img.width() as f32 * z, img.height() as f32 * z);
             let resp = ui.interact(body, Id::new(("iv-pan", self.id)));
-            if resp.dragging { self.pan.0 += resp.drag_delta.0; self.pan.1 += resp.drag_delta.1; }
+            // drag_delta is the whole way since the button went down
+            if resp.dragging {
+                let from = *self.pan_from.get_or_insert(self.pan);
+                self.pan = (from.0 + resp.drag_delta.0, from.1 + resp.drag_delta.1);
+            } else { self.pan_from = None; }
+            self.pan = (keep_visible(self.pan.0, w, body.w), keep_visible(self.pan.1, h, body.h));
             let (_, wy) = ui.take_wheel(body);
             if wy != 0.0 { self.zoom = Some((z * if wy > 0.0 { 1.15 } else { 1.0 / 1.15 }).clamp(0.02, 32.0)); }
             let r = Rect::new(body.x + (body.w - w) / 2.0 + self.pan.0, body.y + (body.h - h) / 2.0 + self.pan.1, w, h);
@@ -1099,6 +1112,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    #[test]
+    fn a_moved_picture_stays_in_sight() {
+        assert_eq!(keep_visible(50.0, 400.0, 800.0), 50.0);
+        for (size, window) in [(400.0, 800.0), (4000.0, 800.0), (10.0, 800.0), (400.0, 50.0)] {
+            for pan in [-1e9, 1e9] {
+                let left = (window - size) / 2.0 + keep_visible(pan, size, window);
+                assert!(left < window.max(1.0) && left + size > 0.0, "{size} {window} {pan}");
+            }
+        }
+    }
     #[test]
     fn sync_finds_and_copies_differences() {
         let d = dir("sync");
