@@ -143,7 +143,8 @@ impl PixelApp {
         self.theme_applied = key;
         let mut t = match config::s("theme").as_str() { "dark" => Theme::dark(), "light" => Theme::light(), _ => Theme::system() };
         let fs = config::i("font_size").min(60);
-        if fs > 0 { t.font_size = fs as f32 + 3.0; t.row_height = (t.font_size * 1.6).round(); }
+        if fs > 0 { t.font_size = fs as f32 + 3.0; t.row_height = (t.font_size * 2.0).round(); }
+        icons::set_dark(t.dark_mode);
         ui.set_theme(t);
     }
 
@@ -179,15 +180,18 @@ impl PixelApp {
         let t = ui.theme().clone();
         ui.fill(ui.rect, t.window);
         let rh = ui.row_height();
-        let menu_r = ui.take_top(rh + 2.0);
+        let menu_r = ui.take_top(rh + 6.0).shrink2(6.0, 2.0);
+        // logo in front of the menus
+        let (logo_r, menu_r) = menu_r.cut_left(34.0);
+        if let Some(img) = icons::logo() { ui.image(Rect::new(logo_r.x + 4.0, logo_r.y + (logo_r.h - 24.0) / 2.0, 24.0, 24.0), &img); }
         self.draw_menu(ui, menu_r);
-        if config::b("show_buttonbar") { let r = ui.take_top(34.0); self.draw_buttonbar(ui, r); }
-        if config::b("show_fkeys") { let r = ui.take_bottom(rh + 6.0); self.draw_fkeys(ui, r); }
-        if config::b("show_cmdline") { let r = ui.take_bottom(rh + 8.0); self.draw_cmdline(ui, r); }
+        if config::b("show_buttonbar") { let r = ui.take_top(38.0); self.draw_buttonbar(ui, r); }
+        if config::b("show_fkeys") { let r = ui.take_bottom(rh + 14.0); self.draw_fkeys(ui, r); }
+        if config::b("show_cmdline") { let r = ui.take_bottom(rh + 10.0); self.draw_cmdline(ui, r); }
         self.tab_hover = None;
-        let body = ui.rect.shrink2(2.0, 2.0);
+        let body = ui.rect.shrink2(8.0, 4.0);
         let mut ratio = self.splitter;
-        let (l, r) = ui.splitter(Id::new("main-split"), body, &mut ratio, true, 5.0);
+        let (l, r) = ui.splitter(Id::new("main-split"), body, &mut ratio, true, 10.0);
         if (ratio - self.splitter).abs() > 1e-4 { self.splitter = ratio; }
         self.draw_side(ui, 0, l);
         self.draw_side(ui, 1, r);
@@ -242,24 +246,23 @@ impl PixelApp {
     fn draw_buttonbar(&mut self, ui: &mut Ui, r: Rect) {
         let t = ui.theme().clone();
         ui.fill(r, t.window);
-        ui.hline(r.x, r.right(), r.bottom() - 1.0, t.mid);
         let buttons = config::get("buttons").as_array().cloned().unwrap_or_default();
-        let mut x = r.x + 4.0;
+        let mut x = r.x + 8.0;
         let mut chosen = None;
         let ap_mode = self.ap().mode;
         for (i, b) in buttons.iter().enumerate() {
             let a = b.as_array().cloned().unwrap_or_default();
             let cmd = a.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if cmd == "-" || cmd.is_empty() { ui.vline(x + 3.0, r.y + 6.0, r.bottom() - 6.0, t.mid); x += 8.0; continue; }
+            if cmd == "-" || cmd.is_empty() { ui.vline(x + 5.0, r.y + 10.0, r.bottom() - 10.0, t.dark.with_alpha(110)); x += 12.0; continue; }
             let icon_path = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
             let tip = a.get(2).and_then(|v| v.as_str()).map(tr).filter(|s| !s.is_empty()).or_else(|| commands::label(&cmd).map(tr)).unwrap_or(cmd.clone());
-            let img = if icon_path.is_empty() { None } else { icons::from_file(icon_path, 22) }.or_else(|| icons::tool(&cmd, 22));
+            let img = if icon_path.is_empty() { None } else { icons::from_file(icon_path, 40) }.or_else(|| icons::tool(&cmd, 40));
             let abbr = commands::BUTTON_ABBR.iter().find(|x| x.0 == cmd).map(|x| x.1).unwrap_or("?");
-            let w = 30.0;
+            let w = 32.0;
             if x + w > r.right() { break; }
             let checked = match cmd.as_str() { "cm_BriefView" => ap_mode == Mode::Brief, "cm_FullView" => ap_mode == Mode::Full, "cm_ThumbnailsView" => ap_mode == Mode::Thumbs,
                 "cm_TreeView" => ap_mode == Mode::Tree, "cm_QuickView" => self.quick_view, "cm_ConfigShowHidden" => config::b("show_hidden"), _ => false };
-            let br = Rect::new(x, r.y + 2.0, w, r.h - 5.0);
+            let br = Rect::new(x, r.y + 3.0, w, 32.0);
             let resp = ui.tool_button(br, img.as_ref(), if img.is_some() { "" } else { abbr }, checked, "");
             ui.tooltip(&resp, Id::new(("btn-tip", i)), &tip);
             if resp.clicked { chosen = Some(cmd.clone()); }
@@ -277,39 +280,59 @@ impl PixelApp {
         let rh = ui.row_height();
         let t = ui.theme().clone();
         let mut r = r;
-        // drive bar: [drive ▾] [free space]  + drive buttons
-        if config::b("show_drivebuttons") {
-            let (br, rest) = r.cut_top(26.0); r = rest;
-            let mut x = br.x;
+        // drives, list of all drives, free space
+        let (show_buttons, show_space) = (config::b("show_drivebuttons"), config::b("show_drivebar"));
+        if show_buttons || show_space {
+            let (br, rest) = r.cut_top(rh + 6.0); r = rest;
+            let br = Rect::new(br.x, br.y + 1.0, br.w, br.h - 5.0);
             let cur = self.sides[s].cur().inner.clone();
             let drives = self.drives.clone();
-            let best = drives.iter().filter(|d| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()))).max_by_key(|d| d.path.len()).map(|d| d.path.clone());
-            for (i, d) in drives.iter().enumerate() {
-                let label = if d.letter.is_empty() { d.label.clone() } else { d.letter.clone() };
-                let w = ui.text_width(&label) + 30.0;
-                if x + w > br.right() { break; }
-                let img = icons::drive(d.icon, 16);
-                let w = w + 6.0;
-                let resp = ui.tool_button(Rect::new(x, br.y + 1.0, w, br.h - 2.0), img.as_ref(), &label, best.as_deref() == Some(&d.path), "");
-                ui.tooltip(&resp, Id::new(("drv", s, i)), &format!("{}  ({})", d.label, d.path));
-                if resp.clicked { self.active = s; self.go_drive(ui, s, &d.path); }
-                x += w + 2.0;
+            let here = drives.iter().filter(|d| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()))).max_by_key(|d| d.path.len()).cloned();
+            let mut free_r = br;
+            if show_space {
+                let (b, _) = br.cut_right(26.0);
+                free_r.w -= 30.0;
+                let resp = ui.tool_button(b, None, "", false, "");
+                let (cx, cy) = b.center(); let c = t.muted;
+                ui.line((cx - 4.0, cy - 2.0), (cx, cy + 2.0), c, 1.6); ui.line((cx, cy + 2.0), (cx + 4.0, cy - 2.0), c, 1.6);
+                ui.tooltip(&resp, Id::new(("drv-all", s)), &tr(if s == 0 { "Drive list left" } else { "Drive list right" }));
+                if resp.clicked { self.active = s; let id = Id::new(("drive-menu", s)); ui.open_popup(id, b.x, b.bottom()); }
+                if matches!(self.sides[s].cur().fs, Fs::Local) && let Some((free, total)) = util::disk_free(&cur) && total > 0 {
+                    let fs = ui.font_size() - 1.0;
+                    let text = crate::trf!("%s of %s free", util::human_size(free), util::human_size(total));
+                    let w = pixelui::text_width(FontId::Sans, fs, &text) + 4.0;
+                    if w + 60.0 < free_r.w {
+                        let (tx, rest) = free_r.cut_right(w); free_r = rest;
+                        ui.text_in(tx, &text, FontId::Sans, fs, t.muted, 1.0);
+                        if free_r.w > 220.0 {
+                            let (bar, rest) = free_r.cut_right(70.0); free_r = rest;
+                            let used = 1.0 - free as f32 / total as f32;
+                            let bar = Rect::new(bar.x, bar.y + (bar.h - 5.0) / 2.0, 62.0, 5.0);
+                            ui.fill_rounded(bar, t.mid, 2.5);
+                            let c = if used > 0.92 { pixelui::Color::rgb(240, 82, 95) } else { t.highlight };
+                            ui.fill_rounded(Rect::new(bar.x, bar.y, (bar.w * used).max(5.0), bar.h), c, 2.5);
+                        }
+                    }
+                }
+            }
+            if show_buttons {
+                // full names if there is room, otherwise the letters
+                let long: Vec<String> = drives.iter().map(|d| elide(FontId::Sans, ui.font_size(), &d.label, 110.0)).collect();
+                let names_fit = long.iter().map(|l| ui.text_width(l) + 42.0).sum::<f32>() < free_r.w;
+                let mut x = br.x;
+                for (i, d) in drives.iter().enumerate() {
+                    let label = if names_fit || d.letter.is_empty() { &long[i] } else { &d.letter };
+                    let w = ui.text_width(label) + 40.0;
+                    if x + w > free_r.right() { break; }
+                    let img = icons::drive(d.icon, 32);
+                    let resp = ui.tool_button(Rect::new(x, br.y, w, br.h), img.as_ref(), label, here.as_ref().is_some_and(|h| h.path == d.path), "");
+                    ui.tooltip(&resp, Id::new(("drv", s, i)), &format!("{}  ({})", d.label, d.path));
+                    if resp.clicked { self.active = s; self.go_drive(ui, s, &d.path); }
+                    x += w + 2.0;
+                }
             }
         }
-        if config::b("show_drivebar") {
-            let (dr, rest) = r.cut_top(rh + 4.0); r = rest;
-            let cur = self.sides[s].cur().inner.clone();
-            let d = self.drives.iter().filter(|d| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()))).max_by_key(|d| d.path.len()).cloned();
-            let label = d.as_ref().map(|d| if d.letter.is_empty() { d.label.clone() } else { format!("[-{}-]", d.letter) }).unwrap_or_else(|| "[--]".into());
-            let (b, rest2) = dr.shrink2(1.0, 2.0).cut_left(90.0);
-            if ui.button(b, &format!("{label} ▾")).clicked { self.active = s; let id = Id::new(("drive-menu", s)); ui.open_popup(id, b.x, b.bottom()); }
-            let info = if matches!(self.sides[s].cur().fs, Fs::Local) {
-                util::disk_free(&cur).map(|(free, total)| crate::trf!("%s of %s free", util::human_size(free), util::human_size(total))).unwrap_or_default()
-            } else { String::new() };
-            let lbl = format!("{}   {}", d.as_ref().map(|d| d.label.clone()).unwrap_or_default(), info);
-            ui.label(rest2.shrink2(8.0, 0.0), &lbl);
-            self.drive_menu(ui, s);
-        }
+        self.drive_menu(ui, s);
         // tabs
         let tabs_needed = self.sides[s].tabs.len() > 1 || config::b("show_tabs_always");
         if tabs_needed {
@@ -350,7 +373,7 @@ impl PixelApp {
         if active { let _ = t; }
         // drop target for internal drag
         if let Some((from, _)) = &self.drag
-            && *from != s && ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) { ui.stroke_rounded(r.shrink(1.0), ui.theme().highlight, 2.0, 3.0); }
+            && *from != s && ui.mouse().is_some_and(|(x, y)| r.contains(x, y)) { ui.stroke_rounded(r.shrink(1.0), ui.theme().highlight, 2.0, 8.0); }
         for e in evs { self.panel_event(ui, s, e); }
         self.history_menu(ui, s);
         // dropped files from other programs
@@ -489,15 +512,15 @@ impl PixelApp {
 
     // ------------------------------------------------------------ command line
     fn draw_cmdline(&mut self, ui: &mut Ui, r: Rect) {
-        let r = r.shrink2(4.0, 3.0);
+        let r = r.shrink2(8.0, 3.0);
         let path = self.ap().location_text();
-        let prompt = format!("{}{}", elide(FontId::Sans, ui.font_size(), &path, r.w * 0.4), if cfg!(windows) { ">" } else { "$" });
-        let pw = ui.text_width(&prompt) + 8.0;
-        let (pr, er) = r.cut_left(pw);
-        ui.text_in(pr, &prompt, FontId::Sans, ui.font_size(), ui.theme().window_text, 1.0);
+        let prompt = format!("{} {}", elide(FontId::Sans, ui.font_size(), &path, r.w * 0.35), if cfg!(windows) { ">" } else { "$" });
+        let (pr, er) = r.cut_left(ui.text_width(&prompt) + 10.0);
+        let muted = ui.theme().muted;
+        ui.text_in(pr, &prompt, FontId::Sans, ui.font_size(), muted, 0.4);
         let hist = config::strings("cmd_history");
         if self.cmd_focus { ui.request_focus(CMD_ID); let n = self.cmdline.chars().count(); ui.text_edit_select(CMD_ID, n, n); self.cmd_focus = false; }
-        let resp = ui.combo_edit(CMD_ID, er.shrink2(4.0, 0.0), &mut self.cmdline, &hist);
+        let resp = ui.combo_edit(CMD_ID, er, &mut self.cmdline, &hist);
         if resp.submitted { let shift = ui.mods().shift; self.run_cmdline(ui, shift); }
         if ui.has_focus(CMD_ID) {
             if ui.key(Key::Escape, Mods::NONE) { self.cmdline.clear(); self.focus_list(ui); }
@@ -531,10 +554,17 @@ impl PixelApp {
 
     // ------------------------------------------------------------ F-key bar
     fn draw_fkeys(&mut self, ui: &mut Ui, r: Rect) {
-        let cells = r.shrink2(2.0, 2.0).split_h(&vec![Len::Fill(1.0); FKEYS.len()], 2.0);
+        let cells = Rect::new(r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h - 10.0).split_h(&vec![Len::Fill(1.0); FKEYS.len()], 6.0);
         let mut chosen = None;
         for (i, (k, label, cmd)) in FKEYS.iter().enumerate() {
-            if ui.button(cells[i], &format!("{k} {}", tr(label))).clicked { chosen = Some(*cmd); }
+            if ui.button(cells[i], "").clicked { chosen = Some(*cmd); }
+            // key and name side by side in the middle
+            let (t, fs, label) = (ui.theme().clone(), ui.font_size(), tr(label));
+            let kw = pixelui::text_width(FontId::Bold, fs - 1.0, k) + 7.0;
+            let all = (kw + ui.text_width(&label)).min(cells[i].w - 10.0);
+            let c = cells[i].centered(all, cells[i].h);
+            ui.text_in(c, k, FontId::Bold, fs - 1.0, t.highlight, 0.0);
+            ui.text_in(Rect::new(c.x + kw, c.y, c.w - kw, c.h), &label, FontId::Sans, fs, t.button_text, 0.0);
         }
         if let Some(c) = chosen { self.run_cmd(ui, c); }
     }

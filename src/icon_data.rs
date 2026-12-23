@@ -1,5 +1,9 @@
 // Generated from icons/: embedded SVG sources.
 pub const TOOL: &[(&str, &str)] = &[
+    ("nav_history", include_str!("../icons/tool/nav_history.svg")),
+    ("nav_root", include_str!("../icons/tool/nav_root.svg")),
+    ("nav_home", include_str!("../icons/tool/nav_home.svg")),
+    ("nav_up", include_str!("../icons/tool/nav_up.svg")),
     ("brief", include_str!("../icons/tool/brief.svg")),
     ("calcspace", include_str!("../icons/tool/calcspace.svg")),
     ("clipboard_names", include_str!("../icons/tool/clipboard_names.svg")),

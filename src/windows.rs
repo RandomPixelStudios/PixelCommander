@@ -744,7 +744,7 @@ impl MultiRename {
         let (files, nn) = (&self.files, &names);
         ui.table(Id::new(("mr-t", self.id)), ui.rect, &mut tcols, files.len(), &mut self.st, &opts, &mut |ui, r, c, cr, sel| {
             let t = ui.theme().clone();
-            let (s, col) = if c == 0 { (util::basename(&files[r]), if sel { t.highlighted_text } else { t.text }) } else { match &nn[r] { Ok(n) => (n.clone(), if sel { t.highlighted_text } else if *n != util::basename(&files[r]) { Color::rgb(30, 130, 60) } else { t.text }), Err(e) => (e.clone(), Color::rgb(210, 50, 50)) } };
+            let (s, col) = if c == 0 { (util::basename(&files[r]), if sel { t.selection_text } else { t.text }) } else { match &nn[r] { Ok(n) => (n.clone(), if sel { t.selection_text } else if *n != util::basename(&files[r]) { Color::rgb(30, 130, 60) } else { t.text }), Err(e) => (e.clone(), Color::rgb(210, 50, 50)) } };
             ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Sans, ui.font_size(), col, 0.0);
         });
         let b = bot.split_h(&[Len::Px(140.0), Len::Px(140.0), Len::Fill(1.0), Len::Px(120.0)], 8.0);
@@ -862,7 +862,7 @@ impl Compare {
             let bg = match (k, c < 2) { (1, true) | (3, true) => Some(if dark { Color::rgb(90, 40, 40) } else { Color::rgb(255, 220, 220) }), (2, false) | (3, false) => Some(if dark { Color::rgb(35, 80, 45) } else { Color::rgb(215, 245, 215) }), (1, false) | (2, true) => Some(if dark { Color::rgb(50, 50, 50) } else { Color::rgb(238, 238, 238) }), _ => None };
             if let Some(b) = bg && !sel { ui.fill(cr, b); }
             let t = ui.theme().clone();
-            let fg = if sel { t.highlighted_text } else { t.text };
+            let fg = if sel { t.selection_text } else { t.text };
             let s = match c { 0 => ia.map(|i| (i + 1).to_string()).unwrap_or_default(), 1 => ta.replace('\t', "    "), 2 => ib.map(|i| (i + 1).to_string()).unwrap_or_default(), _ => tb.replace('\t', "    ") };
             ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Mono, ui.font_size() - 1.0, if c % 2 == 0 { fg.with_alpha(150) } else { fg }, if c % 2 == 0 { 1.0 } else { 0.0 });
         });
@@ -988,7 +988,7 @@ impl Sync {
         let resp = ui.table(Id::new(("sy-t", self.id)), ui.rect, &mut cols, vis.len(), &mut self.st, &opts, &mut |ui, i, c, cr, sel| {
             let row = &rows[v[i]];
             let t = ui.theme().clone();
-            let fg = if sel { t.highlighted_text } else { t.text };
+            let fg = if sel { t.selection_text } else { t.text };
             let s = match c {
                 0 => row.rel.clone(), 1 => row.l.map(|x| util::format_size(x.0)).unwrap_or_default(), 2 => row.l.map(|x| util::format_time(Some(x.1))).unwrap_or_default(),
                 3 => match row.action { 1 => "→".into(), -1 => "←".into(), _ => if row.l.is_some() && row.r.is_some() { "=".into() } else { String::new() } },

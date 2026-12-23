@@ -131,7 +131,7 @@ impl Settings {
                 let d = &drives;
                 let resp = ui.table(Id::new("set-drv"), list, &mut cols, drives.len(), &mut self.drv_st, &opts, &mut |ui, r, c, cr, sel| {
                     let t = ui.theme().clone(); let s = [&d[r].letter, &d[r].path, &d[r].label][c];
-                    ui.text_in(cr.shrink2(4.0, 0.0), s, FontId::Sans, ui.font_size(), if sel { t.highlighted_text } else { t.text }, 0.0);
+                    ui.text_in(cr.shrink2(4.0, 0.0), s, FontId::Sans, ui.font_size(), if sel { t.selection_text } else { t.text }, 0.0);
                 });
                 if (resp.cursor_moved || resp.clicked.is_some()) && let Some(x) = drives.get(self.drv_st.cursor) { self.drv_letter = x.letter.clone(); }
                 ui.rect = er;
@@ -199,7 +199,7 @@ impl Settings {
         let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
         let resp = ui.table(Id::new("set-hk"), list, &mut cols, cmds.len(), &mut self.hk_st, &opts, &mut |ui, r, c, cr, sel| {
             let t = ui.theme().clone(); let s = match c { 0 => cmds[r].0.to_string(), 1 => tr(cmds[r].1), _ => crate::commands::shortcut(cmds[r].0) };
-            ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Sans, ui.font_size(), if sel { t.highlighted_text } else { t.text }, 0.0);
+            ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Sans, ui.font_size(), if sel { t.selection_text } else { t.text }, 0.0);
         });
         if resp.cursor_moved || resp.clicked.is_some() { self.hk_edit = crate::commands::shortcut(cmds[self.hk_st.cursor].0); }
         ui.rect = form;

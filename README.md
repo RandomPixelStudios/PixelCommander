@@ -41,30 +41,23 @@
   <img src="assets/readme/head-features-dark.png" alt="Features – built for real work." width="100%">
 </picture>
 
+| | |
+|---|---|
+| **Archives** | Open like folders: zip, tar, 7z, rar, iso, deb and more. Alt+F5 packs, Alt+F9 unpacks |
+| **Folder sync** | See what is newer, missing or different, then sync it in one go |
+| **Quick view** | Ctrl+Q turns the other panel into a live preview |
+| **Multi-rename** | Masks, counters, dates, find and replace, regex, with live preview and undo |
+| **Search** | By name, content, size and date, even inside archives |
+| **Compare** | Every difference side by side |
+| **Views** | Full, brief, thumbnails and folder tree, plus quick filter and tabs in both panels |
+| **Network** | SFTP and FTP built in, with SSH keys and ssh-agent |
+| **Viewer and editor** | F3 to view text, hex and images, F4 to edit |
+| **Checksums** | Create and verify MD5, SHA-1, SHA-256, SHA-512 and CRC32 |
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/bento1-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/bento1-light.png">
-  <img src="assets/readme/bento1-dark.png" alt="Archives open like folders: zip, tar, 7z, rar, iso, deb and more. Folder sync in seconds: see what is newer, missing or different." width="100%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/bento2-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/bento2-light.png">
-  <img src="assets/readme/bento2-dark.png" alt="Quick view: Ctrl+Q turns the other panel into a live preview. Multi-rename: masks, counters, dates, find and replace, regex, live preview and undo." width="100%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/bento3-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/bento3-light.png">
-  <img src="assets/readme/bento3-dark.png" alt="Find files by name, content, size and date, even inside archives. Compare files side by side. Tabs in both panels." width="100%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/bento4-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/bento4-light.png">
-  <img src="assets/readme/bento4-dark.png" alt="Views: full, brief, thumbnails and folder tree, plus quick filter. SFTP and FTP built in, with SSH keys and ssh-agent." width="100%">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/bento5-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/readme/bento5-light.png">
-  <img src="assets/readme/bento5-dark.png" alt="F3 to view, F4 to edit. Built-in image viewer with slideshow. Create and verify MD5, SHA-1, SHA-256, SHA-512 and CRC32 checksums." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/main-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/main-light.png">
+  <img src="screenshots/main-dark.png" alt="PixelCommander with two file lists side by side" width="100%">
 </picture>
 
 <picture>
@@ -143,8 +136,8 @@ winget upgrade RandomPixelStudios.PixelCommander
 | Distribution | File | Install |
 |---|---|---|
 | Arch, Manjaro, EndeavourOS, CachyOS | `pixelcommander-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U pixelcommander-<version>-1-x86_64.pkg.tar.zst` |
-| Debian, Ubuntu, Mint | `.deb` | coming soon for the Rust version |
-| Any distribution | AppImage | coming soon for the Rust version |
+| Debian, Ubuntu, Mint | `pixelcommander_<version>_amd64.deb` | `sudo apt install ./pixelcommander_<version>_amd64.deb` |
+| Any distribution | `PixelCommander-<version>-x86_64.AppImage` | `chmod +x` the file, then run it |
 
 PixelCommander is a single native program: no Python, Qt or other runtime needed.
 Optional: `7zip` and `unrar` for more archive formats.

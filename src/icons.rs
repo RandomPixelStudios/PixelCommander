@@ -81,9 +81,21 @@ pub fn tool_name(cmd: &str) -> Option<&'static str> {
     })
 }
 
-pub fn tool(cmd: &str, size: u32) -> Option<Image> {
-    let n = tool_name(cmd)?;
-    cached(&format!("tool:{n}"), size, || d::TOOL.iter().find(|x| x.0 == n).map(|x| x.1))
+thread_local! { static DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Line icons are drawn for a light or a dark background.
+pub fn set_dark(dark: bool) { DARK.with(|d| d.set(dark)); }
+
+pub fn tool(cmd: &str, size: u32) -> Option<Image> { line(tool_name(cmd)?, size) }
+
+/// Line icon by its file name in icons/tool.
+pub fn line(n: &str, size: u32) -> Option<Image> {
+    let dark = DARK.with(|d| d.get());
+    let key = format!("tool:{dark}:{n}");
+    if let Some(v) = CACHE.with(|c| c.borrow().get(&size).and_then(|m| m.get(&key)).cloned()) { return v; }
+    let (text, accent) = if dark { ("#CFCFD2", "#FFCF5C") } else { ("#45454A", "#C98500") };
+    let img = d::TOOL.iter().find(|x| x.0 == n).and_then(|x| render_svg(&x.1.replace("currentColor", text).replace("#2F54EB", accent), size));
+    CACHE.with(|c| c.borrow_mut().entry(size).or_default().insert(key, img.clone()));
+    img
 }
 
 pub fn folder(size: u32) -> Option<Image> { cached("folder", size, || Some(d::FOLDER)) }
@@ -114,6 +126,11 @@ pub fn for_name(name: &str, is_dir: bool, size: u32) -> Option<Image> {
 pub fn app_icon() -> Option<(u32, u32, Vec<u8>)> {
     static ICON: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
     ICON.get_or_init(decode_app_icon).clone()
+}
+/// The application icon for drawing inside the window.
+pub fn logo() -> Option<Image> {
+    thread_local! { static LOGO: Option<Image> = app_icon().and_then(|(w, h, d)| Image::from_rgba(w, h, &d)); }
+    LOGO.with(|l| l.clone())
 }
 fn decode_app_icon() -> Option<(u32, u32, Vec<u8>)> {
     let img = image::load_from_memory(include_bytes!("../assets/pixelcommander-64.png")).ok()?.to_rgba8();

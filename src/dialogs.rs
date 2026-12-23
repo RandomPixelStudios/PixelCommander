@@ -103,7 +103,7 @@ impl Dialog {
         Self::new(&tr("Configure hotlist"), 620.0, 440.0, Kind::Hotlist { items, st: TableState::default(), name: String::new(), path: String::new() })
     }
     pub fn network() -> Self {
-        Self::new(&tr("Network connection"), 560.0, 400.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None, wait: None })
+        Self::new(&tr("Network connection"), 560.0, 420.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None, wait: None })
     }
     pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
@@ -798,7 +798,7 @@ impl PixelApp {
                 let rr = &rows;
                 ui.table(Id::new("kbd"), ui.rect, &mut cols, rows.len(), st, &opts, &mut |ui, r, c, cr, sel| {
                     let t = ui.theme().clone(); let fs = ui.font_size();
-                    ui.text_in(cr.shrink2(4.0, 0.0), if c == 0 { &rr[r].0 } else { &rr[r].1 }, if c == 0 { FontId::Bold } else { FontId::Sans }, fs, if sel { t.highlighted_text } else { t.text }, 0.0);
+                    ui.text_in(cr.shrink2(4.0, 0.0), if c == 0 { &rr[r].0 } else { &rr[r].1 }, if c == 0 { FontId::Bold } else { FontId::Sans }, fs, if sel { t.selection_text } else { t.text }, 0.0);
                 });
                 ui.rect = b;
                 buttons(ui, &["Close"]).is_none()

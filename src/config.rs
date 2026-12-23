@@ -48,7 +48,7 @@ fn defaults() -> Map<String, Value> {
         "show_cmdline": true, "show_fkeys": true, "show_tabs_always": false, "show_icons": true, "mark_with_right_mouse": false,
         "geometry": null, "splitter": null, "left": {"tabs": [], "active": 0}, "right": {"tabs": [], "active": 0},
         "active_panel": "left", "hotlist": [], "cmd_history": [], "search_history": [], "rename_history": [],
-        "buttons": default_buttons(), "user_hotkeys": {}, "columns": [260, 60, 100, 130, 90],
+        "buttons": default_buttons(), "user_hotkeys": {}, "columns": [190, 50, 84, 130, 80],
         "show_drivebuttons": true, "show_dotdot": true, "natural_sort": true, "case_sensitive_sort": false, "alt_rows": false,
         "col_ext": true, "col_size": true, "col_date": true, "col_attr": true, "theme": "system", "color_mark": "",
         "color_text": "", "color_bg": "", "color_cursor": "", "color_cursor_text": "", "confirm_exit": false,

@@ -451,22 +451,24 @@ impl Panel {
         let mut ev = Vec::new();
         let t = ui.theme().clone();
         let rh = ui.row_height();
-        let (path_r, rest) = r.cut_top(rh + 4.0);
+        let (path_r, rest) = r.cut_top(rh + 6.0);
         let (status_r, rest) = rest.cut_bottom(rh + 2.0);
         let (list_r, qs_r) = if self.qs.open { let (a, b) = rest.cut_bottom(rh + 8.0); (b, Some(a)) } else { (rest, None) };
 
         // path bar: [history ▾] [path …] [* ~ .. ]
-        let mut pr = path_r.shrink2(1.0, 2.0);
-        let btn = |ui: &mut Ui, pr: &mut Rect, text: &str, tip: &str, id: Id| -> bool {
-            let (b, rest) = pr.cut_right(24.0); *pr = rest;
-            let resp = ui.tool_button(b, None, text, false, "");
+        let mut pr = Rect::new(path_r.x, path_r.y, path_r.w, path_r.h - 6.0);
+        let btn = |ui: &mut Ui, pr: &mut Rect, icon: &str, tip: &str, id: Id| -> bool {
+            let (b, rest) = pr.cut_right(28.0); *pr = rest;
+            let img = icons::line(icon, 34);
+            let resp = ui.tool_button(b, img.as_ref(), "", false, "");
             ui.tooltip(&resp, id, tip);
             resp.clicked
         };
-        if btn(ui, &mut pr, "..", &tr("Parent folder"), self.id.with("up")) { ev.push(PanelEvent::Focus); if let Err(e) = self.go_up() { ev.push(PanelEvent::Error(e)); } }
-        if btn(ui, &mut pr, "~", &tr("Home folder"), self.id.with("home")) { ev.push(PanelEvent::Focus); if let Err(e) = self.set_location(&util::home_str(), None, true, false) { ev.push(PanelEvent::Error(e)); } }
-        if btn(ui, &mut pr, "\\", &tr("Root folder"), self.id.with("root")) { ev.push(PanelEvent::Focus); if let Err(e) = self.go_root() { ev.push(PanelEvent::Error(e)); } }
-        if btn(ui, &mut pr, "▾", &tr("History"), self.id.with("hist")) { ev.push(PanelEvent::HistoryMenu); }
+        if btn(ui, &mut pr, "nav_up", &tr("Parent folder"), self.id.with("up")) { ev.push(PanelEvent::Focus); if let Err(e) = self.go_up() { ev.push(PanelEvent::Error(e)); } }
+        if btn(ui, &mut pr, "nav_home", &tr("Home folder"), self.id.with("home")) { ev.push(PanelEvent::Focus); if let Err(e) = self.set_location(&util::home_str(), None, true, false) { ev.push(PanelEvent::Error(e)); } }
+        if btn(ui, &mut pr, "nav_root", &tr("Root folder"), self.id.with("root")) { ev.push(PanelEvent::Focus); if let Err(e) = self.go_root() { ev.push(PanelEvent::Error(e)); } }
+        if btn(ui, &mut pr, "nav_history", &tr("History"), self.id.with("hist")) { ev.push(PanelEvent::HistoryMenu); }
+        pr.w -= 4.0;
         let pid = self.id.with("path");
         if let Some(mut txt) = self.path_edit.take() {
             if !ui.has_focus(pid) { ui.request_focus(pid); ui.text_edit_select_all(pid, &txt); }
@@ -475,15 +477,59 @@ impl Panel {
             else if ui.key(Key::Escape, Mods::NONE) || (resp.lost_focus && !resp.gained_focus) { ev.push(PanelEvent::Focus); }
             else { self.path_edit = Some(txt); }
         } else {
-            let bg = if active { t.highlight } else { t.mid.mix(t.window, 0.6) };
-            let fg = if active { t.highlighted_text } else { t.window_text };
-            ui.fill_rounded(pr, bg, 3.0);
+            ui.fill_rounded(pr, if active { t.selection } else { t.mid.with_alpha(120) }, t.radius);
             let fs = ui.font_size();
-            let s = elide(FontId::Sans, fs, &self.location_text(), pr.w - 10.0);
-            ui.text_in(pr.shrink2(5.0, 0.0), &s, FontId::Sans, fs, fg, 0.0);
+            let inner = pr.shrink2(9.0, 0.0);
             let resp = ui.interact(pr, pid.with("click"));
-            if resp.double_clicked { ev.push(PanelEvent::Focus); ev.push(PanelEvent::HotlistMenu); }
-            else if resp.clicked { ev.push(PanelEvent::Focus); }
+            let fg = if active { t.selection_text } else { t.window_text };
+            // the parts of the path; a click opens that folder
+            let mut parts: Vec<(String, String)> = Vec::new();
+            if self.local_dir().is_some() {
+                let mut p = self.inner.clone();
+                loop {
+                    if util::is_root(&p) { parts.push((p.clone(), p)); break; }
+                    parts.push((util::basename(&p), p.clone()));
+                    let up = util::parent_dir(&p);
+                    if up == p { break; }
+                    p = up;
+                }
+                parts.reverse();
+            }
+            let gap = 16.0;
+            let last_w = parts.last().map_or(0.0, |x| text_width(FontId::Bold, fs, &x.0));
+            let mut on_part = None;
+            if parts.is_empty() || last_w > inner.w {
+                let s = elide(FontId::Bold, fs, &self.location_text(), inner.w);
+                ui.text_in(inner, &s, FontId::Bold, fs, fg, 0.0);
+            } else {
+                // as many parents as fit, the nearest ones first
+                let (mut first, mut w) = (parts.len() - 1, last_w);
+                while first > 0 {
+                    let pw = text_width(FontId::Sans, fs, &parts[first - 1].0) + gap;
+                    if w + pw + if first > 1 { gap + 10.0 } else { 0.0 } > inner.w { break; }
+                    w += pw; first -= 1;
+                }
+                let mut x = inner.x;
+                let sep = |ui: &mut Ui, x: f32| { let y = inner.y + inner.h / 2.0; let c = t.muted.with_alpha(170); ui.line((x - 2.0, y - 3.5), (x + 1.5, y), c, 1.3); ui.line((x + 1.5, y), (x - 2.0, y + 3.5), c, 1.3); };
+                if first > 0 { ui.text_in(Rect::new(x, inner.y, 14.0, inner.h), "…", FontId::Sans, fs, t.muted, 0.0); x += 10.0 + gap; sep(ui, x - gap / 2.0); }
+                for (i, (name, path)) in parts.iter().enumerate().skip(first) {
+                    let last = i + 1 == parts.len();
+                    let w = text_width(if last { FontId::Bold } else { FontId::Sans }, fs, name);
+                    let pr = Rect::new(x, inner.y, w + 1.0, inner.h);
+                    if last { ui.text_in(pr, name, FontId::Bold, fs, fg, 0.0); break; }
+                    let hit = ui.interact(Rect::new(x - 4.0, pr.y, w + 8.0, pr.h), pid.with(("part", i)));
+                    if hit.hovered { on_part = Some(None); }
+                    if hit.clicked { on_part = Some(Some(path.clone())); }
+                    ui.text_in(pr, name, FontId::Sans, fs, if hit.hovered { t.highlight } else { t.muted }, 0.0);
+                    x += w + gap; sep(ui, x - gap / 2.0);
+                }
+            }
+            match on_part {
+                Some(Some(p)) => { ev.push(PanelEvent::Focus); if let Err(e) = self.set_location(&p, None, true, false) { ev.push(PanelEvent::Error(e)); } }
+                Some(None) => {}
+                None if resp.double_clicked => { ev.push(PanelEvent::Focus); ev.push(PanelEvent::HotlistMenu); }
+                None => if resp.clicked { ev.push(PanelEvent::Focus); },
+            }
             ui.tooltip(&resp, pid.with("tip"), &self.location_text());
         }
 
@@ -532,7 +578,7 @@ impl Panel {
         ui.fill(status_r, t.window);
         let fs = ui.font_size() - 1.0;
         let s = elide(FontId::Sans, fs, &self.status_text(), status_r.w - 8.0);
-        ui.text_in(status_r.shrink2(4.0, 0.0), &s, FontId::Sans, fs, t.window_text, 0.0);
+        ui.text_in(status_r.shrink2(6.0, 0.0), &s, FontId::Sans, fs, t.muted, 0.0);
         ev
     }
 
@@ -540,10 +586,10 @@ impl Panel {
         let t = ui.theme();
         let custom = |k: &str| config::with(|c| c.get(k).as_str().and_then(Color::from_hex));
         let marked = self.marked.contains(&e.name);
-        let c = if marked { custom("color_mark").unwrap_or(Color::rgb(220, 0, 0)) }
-            else if sel { custom("color_cursor_text").unwrap_or(t.highlighted_text) }
+        let c = if marked { custom("color_mark").unwrap_or(if t.dark_mode { Color::rgb(255, 122, 133) } else { Color::rgb(214, 36, 58) }) }
+            else if sel { custom("color_cursor_text").unwrap_or(t.selection_text) }
             else if e.is_link && e.broken { Color::rgb(160, 80, 0) }
-            else if e.name.starts_with('.') && !e.is_up() { Color::rgb(128, 128, 128) }
+            else if e.name.starts_with('.') && !e.is_up() { t.muted }
             else { custom("color_text").unwrap_or(t.text) };
         (c, FontId::Sans)
     }
@@ -586,7 +632,7 @@ impl Panel {
         let opts = TableOpts { header: true, row_height: rh, focused, show_cursor: true, alt_rows: config::b("alt_rows"), grid: false, sort: sort_vis, keyboard: focused };
         let entries = &self.entries;
         let me = &*self;
-        let isz = (rh - 4.0).max(12.0) as u32;
+        let isz = (rh - 8.0).max(12.0) as u32;
         let renaming = self.renaming.as_ref().map(|x| x.0.clone());
         let hint = if self.drop_hint { self.hover_row } else { None };
         let mut cell = |ui: &mut Ui, row: usize, col: usize, cr: Rect, sel: bool| {
@@ -599,7 +645,7 @@ impl Panel {
                 COL_NAME => {
                     if renaming.as_deref() == Some(&e.name) { return; }
                     let mut x = cr;
-                    if let Some(img) = me.icon_for(e, isz) { let (a, b) = x.cut_left(isz as f32 + 6.0); ui.image(Rect::new(a.x + 2.0, a.y + (a.h - isz as f32) / 2.0, isz as f32, isz as f32), &img); x = b; }
+                    if let Some(img) = me.icon_for(e, isz) { let (a, b) = x.cut_left(isz as f32 + 12.0); ui.image(Rect::new(a.x + 4.0, a.y + (a.h - isz as f32) / 2.0, isz as f32, isz as f32), &img); x = b; }
                     let n = if e.is_up() { "..".to_string() } else if e.is_dir { e.name.clone() } else if flags[COL_EXT] { util::split_ext(&e.name, false).0.to_string() } else { e.name.clone() };
                     let n = elide(font, fs, &n, x.w - 4.0);
                     ui.text_in(x, &n, font, fs, c, 0.0);
@@ -611,8 +657,9 @@ impl Panel {
                 COL_DATE => util::format_time(e.mtime),
                 _ => util::format_mode(e.mode),
             };
-            let s = elide(font, fs, &txt, cr.w - 6.0);
-            ui.text_in(cr.shrink2(3.0, 0.0), &s, font, fs, c, if real == COL_SIZE { 1.0 } else { 0.0 });
+            let c = if !sel && c == ui.theme().text { ui.theme().muted } else { c };
+            let s = elide(font, fs, &txt, cr.w - 12.0);
+            ui.text_in(cr.shrink2(6.0, 0.0), &s, font, fs, c, if real == COL_SIZE { 1.0 } else { 0.0 });
         };
         let mut table = self.table.clone();
         let resp = ui.table(self.id.with("full"), r, &mut cols, self.entries.len(), &mut table, &opts, &mut cell);
@@ -628,8 +675,8 @@ impl Panel {
         if let Some((name, mut text)) = self.renaming.take()
             && let Some(row) = self.row_of(&name)
                 && row >= self.table.scroll && row < self.table.scroll + resp.rows_visible {
-                    let y = r.y + 1.0 + rh + (row - self.table.scroll) as f32 * rh;
-                    let x0 = r.x + 1.0 + isz as f32 + 6.0;
+                    let y = r.y + 5.0 + rh + (row - self.table.scroll) as f32 * rh;
+                    let x0 = r.x + 1.0 + pixelui::TABLE_PAD + isz as f32 + 6.0;
                     let w = cols.first().map(|c| c.width).unwrap_or(200.0) - isz as f32 - 6.0;
                     let er = Rect::new(x0, y, w.max(120.0), rh);
                     self.rename_editor(ui, er, name, &mut text, ev);
@@ -656,8 +703,9 @@ impl Panel {
         let t = ui.theme().clone();
         ui.frame_sunken(r, false);
         let bg = Color::from_hex(&config::s("color_bg")).unwrap_or(t.base);
-        ui.fill(r.shrink(1.0), bg);
-        let inner = r.shrink(2.0);
+        ui.fill_rounded(r.shrink(1.0), bg, t.radius - 1.0);
+        if focused { ui.stroke_rounded(r, t.highlight, 1.0, t.radius); }
+        let inner = r.shrink(5.0);
         let thumbs = self.mode == Mode::Thumbs;
         let fs = ui.font_size();
         let (cw, ch) = if thumbs { (120.0f32, 120.0f32) } else {
@@ -731,8 +779,8 @@ impl Panel {
             let sel = i == self.table.cursor;
             let e = self.entries[i].clone();
             if sel {
-                let cc = Color::from_hex(&config::s("color_cursor")).unwrap_or(t.highlight);
-                if focused { ui.fill_rounded(cell, cc, 2.0); } else { ui.stroke_rounded(cell.shrink(0.5), cc, 1.0, 2.0); }
+                let cc = Color::from_hex(&config::s("color_cursor")).unwrap_or(t.selection);
+                if focused { ui.fill_rounded(cell, cc, t.radius - 2.0); } else { ui.stroke_rounded(cell.shrink(0.5), t.dark.with_alpha(150), 1.0, t.radius - 2.0); }
             }
             let (c, font) = self.entry_colors(ui, &e, sel && focused);
             if thumbs {
@@ -786,7 +834,7 @@ impl Panel {
             let (p, d, open) = &rr[row];
             let x = cr.x + 4.0 + *d as f32 * 16.0;
             let t = ui.theme().clone();
-            let fg = if sel { t.highlighted_text } else { t.text };
+            let fg = if sel { t.selection_text } else { t.text };
             let fs = ui.font_size();
             ui.text_in(Rect::new(x, cr.y, 14.0, cr.h), if *open { "▾" } else { "▸" }, FontId::Sans, fs, fg, 0.5);
             if ui.interact(Rect::new(x, cr.y, 14.0, cr.h), Id::new(("tree-tog", p)) ).clicked { toggles.push(p.clone()); }
