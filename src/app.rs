@@ -4,7 +4,9 @@ use crate::{commands::{self, COMMANDS, FKEYS, MENUS, SEPARATORS_AFTER}, config, 
 use pixelui::*;
 use std::time::Duration;
 
-pub struct Side { pub tabs: Vec<Panel>, pub active: usize, pub key: &'static str }
+pub struct Side { pub tabs: Vec<Panel>, pub active: usize, pub key: &'static str,
+    /// The tab of the last frame, to notice that another one was opened.
+    pub shown: Option<Id> }
 
 impl Side {
     pub fn cur(&self) -> &Panel { &self.tabs[self.active] }
@@ -55,7 +57,7 @@ fn debug() -> bool { static D: std::sync::OnceLock<bool> = std::sync::OnceLock::
 
 impl PixelApp {
     pub fn new(waker: Waker, args: &[String]) -> Self {
-        let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
+        let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left", shown: None }, Side { tabs: vec![], active: 0, key: "right", shown: None }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
             clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_now: false, drives_rx: None, update_check: None,
             update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now(), cmd_history: false, win_size: (0.0, 0.0), maximized: false };
@@ -79,6 +81,7 @@ impl PixelApp {
                 if let Some(m) = t.get("mode").and_then(|v| v.as_str()) { p.set_mode(Mode::from_name(m)); }
                 p.locked = t.get("locked").and_then(|v| v.as_bool()).unwrap_or(false);
                 p.lock_nav = t.get("lock_nav").and_then(|v| v.as_bool()).unwrap_or(false);
+                if p.locked && p.lock_nav { p.lock_dir = t.get("lock_dir").and_then(|v| v.as_str()).map_or(loc, |d| d.to_string()); }
                 if let Some(c) = t.get("sort").and_then(|v| v.as_array()) {
                     p.sort_col = c.first().and_then(|x| x.as_u64()).unwrap_or(0) as usize; p.sort_desc = c.get(1).and_then(|x| x.as_bool()).unwrap_or(false); p.apply();
                 }
@@ -107,7 +110,7 @@ impl PixelApp {
     pub fn tabs_state(&self) -> serde_json::Value {
         let side = |s: &Side| {
             let tabs: Vec<serde_json::Value> = s.tabs.iter().filter(|p| !matches!(p.fs, Fs::Results(_))).map(|p| serde_json::json!({
-                "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "sort": [p.sort_col, p.sort_desc] })).collect();
+                "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "lock_dir": p.lock_dir, "sort": [p.sort_col, p.sort_desc] })).collect();
             // search results are not saved, the tabs behind them move up
             let active = s.tabs[..s.active].iter().filter(|p| !matches!(p.fs, Fs::Results(_))).count().min(tabs.len().saturating_sub(1));
             serde_json::json!({"tabs": tabs, "active": active})
@@ -516,6 +519,19 @@ impl PixelApp {
         if let Some(i) = jump { self.hist_jump(s, i); }
     }
 
+    /// A tab locked with "folder changes allowed" goes back to its folder when it is opened again.
+    fn return_to_locked_folder(&mut self, ui: &mut Ui) {
+        for s in 0..2 {
+            let p = self.sides[s].cur();
+            let (id, dir) = (p.id, p.lock_dir.clone());
+            let back = p.locked && p.lock_nav && !dir.is_empty() && dir != p.location();
+            let before = self.sides[s].shown.replace(id);
+            if before.is_some_and(|b| b != id) && back {
+                if let Err(e) = self.set_location_checked(s, &dir) { self.error(&e); }
+                ui.repaint();
+            }
+        }
+    }
     /// Locked tabs open a new tab when the folder changes.
     pub fn set_location_checked(&mut self, s: usize, loc: &str) -> Result<(), String> { self.set_location_select(s, loc, None) }
     pub fn set_location_select(&mut self, s: usize, loc: &str, select: Option<&str>) -> Result<(), String> {
@@ -811,6 +827,7 @@ impl App for PixelApp {
     fn update(&mut self, ui: &mut Ui) {
         let had_input = !ui.input().keys.is_empty() || !ui.input().pressed.is_empty() || !ui.input().released.is_empty() || !ui.input().text.is_empty();
         self.frame(ui);
+        self.return_to_locked_folder(ui);
         if had_input { ui.repaint(); }
         // context menu also when the key handler returned early
         self.context_menu(ui);

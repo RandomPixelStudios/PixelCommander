@@ -145,6 +145,31 @@ fn locked_tab_keeps_its_folder() {
 }
 
 #[test]
+fn locked_tab_returns_to_its_folder() {
+    let mut g = Gui::new("lock-back", &[("l/sub/deep/x", ""), ("l/other/x", "")]);
+    let (other, sub) = (g.p("l/other"), g.p("l/sub"));
+    g.key("Ctrl+T"); g.key("Ctrl+Tab"); g.select("other"); g.key("Enter"); g.key("Ctrl+Tab"); g.select("sub"); g.key("Enter"); g.cmd("cm_LockTabNav");
+    let here = |g: &Gui| g.app.sides[0].cur().inner.clone();
+    // folder changes stay in the tab as long as it is open, also when the other panel is used
+    g.select("deep"); g.key("Enter"); g.key("Tab"); g.key("Tab"); g.frame();
+    assert_eq!((here(&g), g.tabs(0).len()), (g.p("l/sub/deep"), 2));
+    // with the keyboard
+    g.key("Ctrl+Tab"); g.frame(); assert_eq!(here(&g), other);
+    g.key("Ctrl+Tab"); g.frame(); assert_eq!(here(&g), sub);
+    // with the mouse
+    g.select("deep"); g.key("Enter"); g.frame(); assert!(g.click("other")); g.frame(); assert_eq!(here(&g), other);
+    assert!(g.click("+ deep")); g.frame(); assert_eq!(here(&g), sub);
+    // it is saved together with the folder
+    g.select("deep"); g.key("Enter");
+    let t = &g.app.tabs_state()[0]["tabs"][1];
+    assert_eq!((t["location"].as_str(), t["lock_dir"].as_str()), (Some(g.p("l/sub/deep").as_str()), Some(sub.as_str())));
+    // swapping the panels is no change of the tab
+    g.key("Ctrl+U"); g.frame(); assert_eq!(g.side(1), g.p("l/sub/deep")); g.key("Ctrl+U"); g.frame();
+    // unlocked: stays where it is
+    g.app.active = 0; g.cmd("cm_LockTabNav"); g.key("Ctrl+Tab"); g.key("Ctrl+Tab"); g.frame(); assert_eq!(here(&g), g.p("l/sub/deep"));
+}
+
+#[test]
 fn exit_asks_when_wanted() {
     let mut g = Gui::new("exit", &[]);
     config::set("confirm_exit", true);

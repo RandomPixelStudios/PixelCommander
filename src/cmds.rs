@@ -405,8 +405,8 @@ impl PixelApp {
             }
             "cm_CloseCurrentTab" => { let i = self.sides[a].active; self.close_tab(a, i, false); }
             "cm_CloseAllTabs" => { let keep = self.sides[a].active; let side = &mut self.sides[a]; let mut i = 0; let mut k = keep; side.tabs.retain(|p| { let r = i == keep || p.locked; if !r && i < keep { k -= 1; } i += 1; r }); side.active = k; }
-            "cm_LockTab" => { let p = self.ap_mut(); if p.locked && !p.lock_nav { p.locked = false; } else { p.locked = true; p.lock_nav = false; } }
-            "cm_LockTabNav" => { let p = self.ap_mut(); if p.locked && p.lock_nav { p.locked = false; p.lock_nav = false; } else { p.locked = true; p.lock_nav = true; } }
+            "cm_LockTab" => { let p = self.ap_mut(); if p.locked && !p.lock_nav { p.locked = false; } else { p.locked = true; p.lock_nav = false; } p.lock_dir.clear(); }
+            "cm_LockTabNav" => { let p = self.ap_mut(); if p.locked && p.lock_nav { p.locked = false; p.lock_nav = false; p.lock_dir.clear(); } else { p.locked = true; p.lock_nav = true; p.lock_dir = if matches!(p.fs, Fs::Results(_)) { String::new() } else { p.location() }; } }
             "cm_NextTab" => { let s = &mut self.sides[a]; s.active = (s.active + 1) % s.tabs.len(); }
             "cm_PrevTab" => { let s = &mut self.sides[a]; s.active = (s.active + s.tabs.len() - 1) % s.tabs.len(); }
             // ---- configuration / help

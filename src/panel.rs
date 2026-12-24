@@ -59,6 +59,8 @@ pub struct Panel {
     pub hist_pos: usize,
     pub locked: bool,
     pub lock_nav: bool,
+    /// Folder a tab with `lock_nav` was locked in: it is shown again when the tab is opened again.
+    pub lock_dir: String,
     pub qs: QuickSearch,
     pub qs_buffer: String,
     pub path_edit: Option<String>,
@@ -100,7 +102,7 @@ impl Panel {
             Column::new(tr("Date"), wd(3, 130.0)), Column::new(tr("Attr."), wd(4, 90.0))];
         Panel { id: Id::new(("panel", key)), fs: Fs::Local, inner: String::new(), all: vec![], entries: vec![], marked: HashSet::new(), sort_col: COL_NAME,
             sort_desc: false, filter_fn_pat: None, user_filter: UserFilter::All, mode: Mode::Full, table: TableState::default(), history: vec![], hist_pos: 0,
-            locked: false, lock_nav: false, qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
+            locked: false, lock_nav: false, lock_dir: String::new(), qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
             columns, sizes_rx: Vec::new(), sizes_stop: None, tree_entry: None, slow_drive: false, list_rect: Rect::default(), last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
             brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, full_rows: 20, brief_seen: (0, 0, 0) }
     }
