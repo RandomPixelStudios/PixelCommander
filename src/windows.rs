@@ -1,5 +1,5 @@
 //! Separate OS windows: Lister (F3), image viewer, editor (F4), find files, multi-rename, compare, synchronize; quick view.
-use crate::{app::PixelApp, config, i18n::tr, icons, trf, util, vfs::{self, Entry, Fs}};
+use crate::{app::PixelApp, config, i18n::tr, icons, imageview::ImageWin, lister::{self, Lister}, trf, util, vfs::{self, Entry, Fs}};
 use pixelui::*;
 use std::{sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, time::Duration};
 
@@ -47,7 +47,7 @@ impl PixelApp {
             let shown = ui.window(key, spec, |ui| {
                 let t = ui.theme().clone(); ui.fill(ui.rect, t.window);
                 open = match w {
-                    Win::Lister(l) => l.draw(ui), Win::Image(i) => i.draw(ui), Win::Editor(e) => e.draw(ui),
+                    Win::Lister(l) => l.draw(ui, &mut actions), Win::Image(i) => i.draw(ui, &mut actions), Win::Editor(e) => e.draw(ui),
                     Win::Search(s) => s.draw(ui, &mut actions), Win::Rename(r) => r.draw(ui, &mut actions),
                     Win::Compare(c) => c.draw(ui), Win::Sync(s) => s.draw(ui, &mut actions),
                 };
@@ -60,7 +60,7 @@ impl PixelApp {
                     let s = self.active;
                     let (dir, name) = (util::parent_dir(&p), util::basename(&p));
                     let target = if std::path::Path::new(&p).is_dir() { p.clone() } else { dir };
-                    if let Err(e) = self.sides[s].cur_mut().set_location(&target, Some(&name), true, false) { self.error(&e); }
+                    if let Err(e) = self.set_location_select(s, &target, Some(&name)) { self.error(&e); }
                 }
                 WinAction::Feed(paths, base) => {
                     let loc = vfs::register_results(paths, &base, &tr("Search results"));
@@ -75,7 +75,7 @@ impl PixelApp {
     }
 }
 
-fn close_key(ui: &mut Ui) -> bool { ui.close_requested() || ui.key(Key::Escape, Mods::NONE) }
+pub fn close_key(ui: &mut Ui) -> bool { ui.close_requested() || ui.key(Key::Escape, Mods::NONE) }
 
 // ---------------------------------------------------------------- text helpers
 
@@ -134,209 +134,16 @@ fn find_bar(ui: &mut Ui, id: Id, buf: &mut TextBuffer, text: &mut String, replac
         if ui.button(c[8], &tr("Replace all")).clicked { buf.replace_all(text, rep, *case, false); }
     }
     if ui.tool_button(*c.last().unwrap(), None, "✕", false, "").clicked { close = true; }
-    if ui.has_focus(id.with("find")) && ui.key(Key::Escape, Mods::NONE) { close = true; }
+    if ui.key(Key::Escape, Mods::NONE) { close = true; }
+    let shift = Mods { shift: true, ..Mods::NONE };
+    if ui.key(Key::F(3), Mods::NONE) { buf.find(text, *case, false, false); }
+    if ui.key(Key::F(3), shift) { buf.find(text, *case, false, true); }
     close
-}
-
-// ---------------------------------------------------------------- Lister
-
-pub struct Lister { id: u64, path: String, files: Vec<String>, mode: u8, buf: TextBuffer, img: Option<Image>, find: Option<String>, case: bool, info: String }
-
-impl Lister {
-    fn new(id: u64, path: &str, files: Vec<String>) -> Self {
-        let mut l = Lister { id, path: String::new(), files, mode: 0, buf: TextBuffer::new(""), img: None, find: None, case: false, info: String::new() };
-        l.load(path, None);
-        l
-    }
-    fn load(&mut self, path: &str, mode: Option<u8>) {
-        self.path = path.to_string();
-        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let is_img = icons::is_image(path);
-        self.mode = mode.unwrap_or(if is_img { 2 } else if util::is_text_file(path) || size == 0 { 0 } else { 1 });
-        self.img = None;
-        if self.mode == 2 { self.img = icons::load_image(path, None).ok(); if self.img.is_none() { self.mode = 1; } }
-        let text = match self.mode {
-            0 => { let (t, enc, crlf) = read_text(path, 64 << 20); self.info = format!("{} · {}{}", util::human_size(size), enc, if crlf { " · CRLF" } else { "" }); t }
-            1 => { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(path).and_then(|f| f.take(8 << 20).read_to_end(&mut d)); self.info = format!("{} · Hex", util::human_size(size)); hexdump(&d) }
-            _ => { self.info = self.img.as_ref().map(|i| format!("{} × {} · {}", i.width(), i.height(), util::human_size(size))).unwrap_or_default(); String::new() }
-        };
-        self.buf = TextBuffer::new(&text);
-        self.buf.read_only = true;
-        self.buf.wrap = self.mode == 0 && config::b("lister_wrap");
-        self.buf.line_numbers = false;
-        if self.mode == 1 { self.buf.font = FontId::Mono; }
-        if config::i("editor_font_size") > 0 { self.buf.font_size = config::i("editor_font_size").min(60) as f32 + 3.0; }
-    }
-    fn draw(&mut self, ui: &mut Ui) -> bool {
-        let rh = ui.row_height();
-        let mut act: Option<&str> = None;
-        let menu = ui.take_top(rh + 2.0);
-        let wrap = self.buf.wrap;
-        ui.menu_bar(Id::new(("lister-menu", self.id)), menu, |bar| {
-            bar.menu(&tr("File"), |m| {
-                if m.item(&tr("Next file"), "N") { act = Some("next"); }
-                if m.item(&tr("Previous file"), "P") { act = Some("prev"); }
-                m.separator();
-                if m.item(&tr("Close"), "Esc") { act = Some("close"); }
-            });
-            bar.menu(&tr("Edit"), |m| {
-                if m.item(&tr("Copy"), "Ctrl+C") { act = Some("copy"); }
-                if m.item(&tr("Select all"), "Ctrl+A") { act = Some("all"); }
-                m.separator();
-                if m.item(&tr("Find…"), "F7") { act = Some("find"); }
-                if m.item(&tr("Find next"), "F3") { act = Some("findnext"); }
-            });
-            bar.menu(&tr("Options"), |m| {
-                if m.item_ex(&tr("Text"), "1", true, Some(self.mode == 0)) { act = Some("text"); }
-                if m.item_ex(&tr("Hex"), "3", true, Some(self.mode == 1)) { act = Some("hex"); }
-                if m.item_ex(&tr("Image"), "4", true, Some(self.mode == 2)) { act = Some("image"); }
-                m.separator();
-                if m.item_ex(&tr("Word wrap"), "W", true, Some(wrap)) { act = Some("wrap"); }
-            });
-        });
-        let status = ui.take_bottom(rh + 2.0);
-        ui.label(status.shrink2(6.0, 0.0), &format!("{}   {}   [{}/{}]", self.path, self.info, self.files.iter().position(|f| *f == self.path).map_or(1, |i| i + 1), self.files.len().max(1)));
-        if let Some(mut f) = self.find.take() { let mut c = self.case; if !find_bar(ui, Id::new(("lfind", self.id)), &mut self.buf, &mut f, None, &mut c) { self.find = Some(f); } self.case = c; }
-        let body = ui.rect;
-        if self.mode == 2 {
-            ui.fill(body, Color::rgb(40, 40, 40));
-            if let Some(img) = &self.img { let (w, h) = img.fit(body.w, body.h, 1.0); ui.image(body.centered(w, h), img); }
-        } else { ui.text_area(Id::new(("lister", self.id)), body, &mut self.buf); }
-        let in_find = self.find.is_some() && ui.has_focus(Id::new(("lfind", self.id)).with("find"));
-        if !in_find {
-            if ui.key(Key::Char('n'), Mods::NONE) { act = Some("next"); }
-            if ui.key(Key::Char('p'), Mods::NONE) { act = Some("prev"); }
-            if ui.key(Key::Char('1'), Mods::NONE) { act = Some("text"); }
-            if ui.key(Key::Char('3'), Mods::NONE) || ui.key(Key::Char('2'), Mods::NONE) { act = Some("hex"); }
-            if ui.key(Key::Char('4'), Mods::NONE) { act = Some("image"); }
-            if ui.key(Key::Char('w'), Mods::NONE) { act = Some("wrap"); }
-            if ui.key(Key::F(7), Mods::NONE) || ui.key(Key::Char('f'), Mods { ctrl: true, ..Mods::NONE }) { act = Some("find"); }
-            if ui.key(Key::F(3), Mods::NONE) { act = Some("findnext"); }
-            if ui.key(Key::F(3), Mods { shift: true, ..Mods::NONE }) { act = Some("findprev"); }
-        }
-        let esc = !in_find && close_key(ui);
-        match act {
-            Some("close") => return false,
-            Some("next") | Some("prev") => {
-                let files: Vec<&String> = self.files.iter().filter(|f| std::path::Path::new(f).is_file()).collect();
-                if let Some(i) = files.iter().position(|f| **f == self.path) {
-                    let j = if act == Some("next") { (i + 1).min(files.len() - 1) } else { i.saturating_sub(1) };
-                    let p = files[j].clone(); self.load(&p, None);
-                }
-            }
-            Some("text") => { let p = self.path.clone(); self.load(&p, Some(0)); }
-            Some("hex") => { let p = self.path.clone(); self.load(&p, Some(1)); }
-            Some("image") => { let p = self.path.clone(); self.load(&p, Some(2)); }
-            Some("wrap") => { self.buf.wrap = !self.buf.wrap; config::set("lister_wrap", self.buf.wrap); }
-            Some("copy") => self.buf.copy(),
-            Some("all") => self.buf.select_all(),
-            Some("find") => { if self.find.is_none() { self.find = Some(self.buf.selected_text()); } ui.request_focus(Id::new(("lfind", self.id)).with("find")); }
-            Some("findnext") | Some("findprev") => { if let Some(f) = &self.find { let f = f.clone(); self.buf.find(&f, self.case, false, act == Some("findprev")); } else { self.find = Some(String::new()); } }
-            _ => {}
-        }
-        !esc
-    }
-}
-
-// ---------------------------------------------------------------- image viewer
-
-pub struct ImageWin { id: u64, files: Vec<String>, idx: usize, img: Option<Result<Image, String>>, zoom: Option<f32>, rot: u8, pan: (f32, f32),
-    /// `pan` when the mouse button went down
-    pan_from: Option<(f32, f32)> }
-
-/// Limits how far a picture of `size` is moved from the middle of the window, so that a part of it always stays in sight.
-fn keep_visible(pan: f32, size: f32, window: f32) -> f32 {
-    let max = ((size + window) / 2.0 - size.min(window).min(80.0)).max(0.0);
-    pan.clamp(-max, max)
-}
-
-impl ImageWin {
-    fn new(id: u64, path: &str, siblings: Vec<String>) -> Self {
-        let mut files: Vec<String> = siblings.into_iter().filter(|f| icons::is_image(f)).collect();
-        if !files.iter().any(|f| f == path) { files = vec![path.to_string()]; }
-        let idx = files.iter().position(|f| f == path).unwrap_or(0);
-        ImageWin { id, files, idx, img: None, zoom: None, rot: 0, pan: (0.0, 0.0), pan_from: None }
-    }
-    fn turned(&self) -> Option<image::RgbaImage> {
-        use image::imageops::{rotate90, rotate180, rotate270};
-        let i = icons::open_rgba(&self.files[self.idx])?;
-        Some(match self.rot { 0 => i, 1 => rotate90(&i), 2 => rotate180(&i), _ => rotate270(&i) })
-    }
-    fn rotated(&self) -> Option<Image> {
-        let Some(Ok(img)) = &self.img else { return None };
-        if self.rot == 0 { return Some(img.clone()); }
-        let i = self.turned()?;
-        Image::from_rgba(i.width(), i.height(), i.as_raw())
-    }
-    /// Copies the shown image (with rotation) to the clipboard.
-    fn copy_image(&self) {
-        let Some(i) = self.turned() else { return };
-        pixelui::set_clipboard_image(i.width(), i.height(), i.as_raw());
-    }
-    fn draw(&mut self, ui: &mut Ui) -> bool {
-        thread_local! { static ROT: std::cell::RefCell<Option<(String, u8, Image)>> = const { std::cell::RefCell::new(None) }; }
-        if self.img.is_none() { self.img = Some(icons::load_image(&self.files[self.idx], None)); }
-        let rh = ui.row_height();
-        let bar = ui.take_top(32.0);
-        let status = ui.take_bottom(rh + 2.0);
-        let mut x = bar.x + 4.0;
-        let mut b = |ui: &mut Ui, t: &str, tip: &str| { let r = Rect::new(x, bar.y + 3.0, 34.0, 26.0); x += 36.0; let resp = ui.tool_button(r, None, t, false, ""); ui.tooltip(&resp, Id::new(("iv", t)), tip); resp.clicked };
-        let mut go: i64 = 0;
-        if b(ui, "◀", &tr("Previous (PgUp)")) { go = -1; }
-        if b(ui, "▶", &tr("Next (PgDn / Space)")) { go = 1; }
-        if b(ui, "−", &tr("Zoom out (-)")) { self.zoom = Some(self.zoom.unwrap_or(1.0) / 1.25); }
-        if b(ui, "+", &tr("Zoom in (+)")) { self.zoom = Some(self.zoom.unwrap_or(1.0) * 1.25); }
-        if b(ui, "1:1", &tr("Original size (1)")) { self.zoom = Some(1.0); }
-        if b(ui, "⊡", &tr("Fit to window (0)")) { self.zoom = None; self.pan = (0.0, 0.0); }
-        if b(ui, "↺", &tr("Rotate left (L)")) { self.rot = (self.rot + 3) % 4; }
-        if b(ui, "↻", &tr("Rotate right (R)")) { self.rot = (self.rot + 1) % 4; }
-        let mut copy = b(ui, "❐", &tr("Copy image (Ctrl+C)"));
-        let body = ui.rect;
-        ui.fill(body, Color::rgb(32, 32, 32));
-        let key = (self.files[self.idx].clone(), self.rot);
-        let img = if self.rot == 0 { match &self.img { Some(Ok(i)) => Some(i.clone()), _ => None } } else {
-            ROT.with(|r| { let mut r = r.borrow_mut(); if r.as_ref().map(|x| (x.0.clone(), x.1)) != Some(key.clone()) { *r = self.rotated().map(|i| (key.0.clone(), key.1, i)); } r.as_ref().map(|x| x.2.clone()) })
-        };
-        let mut info = String::new();
-        if let Some(img) = &img {
-            let fit = img.fit(body.w, body.h, 1.0);
-            let z = self.zoom.unwrap_or(fit.0 / img.width() as f32);
-            let (w, h) = (img.width() as f32 * z, img.height() as f32 * z);
-            let resp = ui.interact(body, Id::new(("iv-pan", self.id)));
-            // drag_delta is the whole way since the button went down
-            if resp.dragging {
-                let from = *self.pan_from.get_or_insert(self.pan);
-                self.pan = (from.0 + resp.drag_delta.0, from.1 + resp.drag_delta.1);
-            } else { self.pan_from = None; }
-            self.pan = (keep_visible(self.pan.0, w, body.w), keep_visible(self.pan.1, h, body.h));
-            let (_, wy) = ui.take_wheel(body);
-            if wy != 0.0 { self.zoom = Some((z * if wy > 0.0 { 1.15 } else { 1.0 / 1.15 }).clamp(0.02, 32.0)); }
-            let r = Rect::new(body.x + (body.w - w) / 2.0 + self.pan.0, body.y + (body.h - h) / 2.0 + self.pan.1, w, h);
-            let mut c = ui.child(body);
-            if z >= 2.0 { c.image_pixelated(r, img); } else { c.image(r, img); }
-            info = format!("{} × {}   {:.0}%", img.width(), img.height(), z * 100.0);
-        } else if let Some(Err(e)) = &self.img { ui.text_in(body, e, FontId::Sans, ui.font_size(), Color::rgb(230, 230, 230), 0.5); }
-        ui.label(status.shrink2(6.0, 0.0), &format!("{}   {}   [{}/{}]", self.files[self.idx], info, self.idx + 1, self.files.len()));
-        if ui.key(Key::PageDown, Mods::NONE) || ui.key(Key::Space, Mods::NONE) || ui.key(Key::Right, Mods::NONE) { go = 1; }
-        if ui.key(Key::PageUp, Mods::NONE) || ui.key(Key::Backspace, Mods::NONE) || ui.key(Key::Left, Mods::NONE) { go = -1; }
-        if ui.key(Key::Home, Mods::NONE) { self.idx = 0; self.img = None; }
-        if ui.key(Key::End, Mods::NONE) { self.idx = self.files.len() - 1; self.img = None; }
-        if ui.key(Key::Char('+'), Mods::NONE) || ui.key(Key::NumPlus, Mods::NONE) { self.zoom = Some(self.zoom.unwrap_or(1.0) * 1.25); }
-        if ui.key(Key::Char('-'), Mods::NONE) || ui.key(Key::NumMinus, Mods::NONE) { self.zoom = Some(self.zoom.unwrap_or(1.0) / 1.25); }
-        if ui.key(Key::Char('0'), Mods::NONE) { self.zoom = None; self.pan = (0.0, 0.0); }
-        if ui.key(Key::Char('1'), Mods::NONE) { self.zoom = Some(1.0); }
-        if ui.key(Key::Char('r'), Mods::NONE) { self.rot = (self.rot + 1) % 4; }
-        if ui.key(Key::Char('l'), Mods::NONE) { self.rot = (self.rot + 3) % 4; }
-        if ui.key(Key::Char('c'), Mods { ctrl: true, ..Mods::NONE }) || ui.key(Key::Insert, Mods { ctrl: true, ..Mods::NONE }) { copy = true; }
-        if copy { self.copy_image(); }
-        if go != 0 { let n = self.files.len() as i64; self.idx = (self.idx as i64 + go).clamp(0, n - 1) as usize; self.img = None; self.rot = 0; self.zoom = None; self.pan = (0.0, 0.0); }
-        !close_key(ui)
-    }
 }
 
 // ---------------------------------------------------------------- editor
 
-pub struct Editor { id: u64, pub path: String, buf: TextBuffer, enc: &'static str, crlf: bool, find: Option<String>, replace: Option<String>, case: bool, goto: Option<String>, msg: String, ask_close: bool, bom: bool,
+pub struct Editor { id: u64, pub path: String, buf: TextBuffer, enc: &'static str, crlf: bool, find: Option<String>, last: String, replace: Option<String>, case: bool, goto: Option<String>, msg: String, ask_close: bool, bom: bool,
     /// The file exists but could not be read: saving would replace it with an empty one.
     unreadable: bool }
 
@@ -353,7 +160,7 @@ impl Editor {
         buf.tab_width = { let t = config::i("editor_tab_width"); if t > 0 { t.min(32) as usize } else { 4 } };
         buf.font = FontId::Mono; buf.read_only = unreadable;
         if config::i("editor_font_size") > 0 { buf.font_size = config::i("editor_font_size").min(60) as f32 + 3.0; }
-        Editor { id, path: path.to_string(), buf, enc, crlf, find: None, replace: None, case: false, goto: None, msg, ask_close: false, bom, unreadable }
+        Editor { id, path: path.to_string(), buf, enc, crlf, find: None, last: String::new(), replace: None, case: false, goto: None, msg, ask_close: false, bom, unreadable }
     }
     fn save(&mut self) -> bool {
         if self.unreadable { return false; }
@@ -435,7 +242,7 @@ impl Editor {
             let mut c = self.case;
             let closed = find_bar(ui, Id::new(("efind", self.id)), &mut self.buf, &mut f, self.replace.as_mut(), &mut c);
             self.case = c;
-            if !closed { self.find = Some(f); } else { self.replace = None; ui.request_focus(Id::new(("ed", self.id))); }
+            if !closed { self.find = Some(f); } else { self.last = f; self.replace = None; ui.request_focus(Id::new(("ed", self.id))); }
         }
         if self.ask_close {
             let mut res = None;
@@ -468,7 +275,11 @@ impl Editor {
             Some("paste") => self.buf.paste(), Some("all") => self.buf.select_all(),
             Some("find") => { if self.find.is_none() { self.find = Some(self.buf.selected_text()); } ui.request_focus(Id::new(("efind", self.id)).with("find")); }
             Some("replace") => { if self.find.is_none() { self.find = Some(self.buf.selected_text()); } if self.replace.is_none() { self.replace = Some(String::new()); } ui.request_focus(Id::new(("efind", self.id)).with("find")); }
-            Some("findnext") => { if let Some(f) = self.find.clone() { self.buf.find(&f, self.case, false, false); } else { self.find = Some(String::new()); } }
+            Some("findnext") => {
+                let f = self.find.clone().unwrap_or_else(|| self.last.clone());
+                if f.is_empty() { if self.find.is_none() { self.find = Some(String::new()); } ui.request_focus(Id::new(("efind", self.id)).with("find")); }
+                else { self.buf.find(&f, self.case, false, false); }
+            }
             Some("goto") => self.goto = Some(String::new()),
             Some("wrap") => { self.buf.wrap = !self.buf.wrap; config::set("editor_wrap", self.buf.wrap); }
             Some("ln") => { self.buf.line_numbers = !self.buf.line_numbers; config::set("editor_line_numbers", self.buf.line_numbers); }
@@ -483,20 +294,22 @@ impl Editor {
 // ---------------------------------------------------------------- find files
 
 pub struct Search { id: u64, mask: String, dir: String, text: String, case: bool, regex: bool, subdirs: bool, hidden: bool,
-    results: Vec<String>, st: TableState, running: Option<(mpsc::Receiver<SMsg>, Arc<AtomicBool>)>, status: String }
+    results: Vec<String>, st: TableState, running: Option<(mpsc::Receiver<SMsg>, Arc<AtomicBool>)>, status: String, first: bool }
 
 enum SMsg { Found(String), Dir(String), Done(usize) }
 
 impl Search {
     fn new(id: u64, start: &str) -> Self {
         Search { id, mask: config::strings("search_history").first().cloned().unwrap_or("*".into()), dir: start.into(), text: String::new(), case: false, regex: false,
-            subdirs: true, hidden: config::b("show_hidden"), results: vec![], st: TableState::default(), running: None, status: String::new() }
+            subdirs: true, hidden: config::b("show_hidden"), results: vec![], st: TableState::default(), running: None, status: String::new(), first: true }
     }
     fn start(&mut self, waker_ui: &mut Ui) {
         self.results.clear(); self.st = TableState::default();
+        let d = util::expand_user(self.dir.trim());
+        if !std::path::Path::new(&d).is_dir() { self.status = format!("{} {d}", tr("Cannot read folder:")); return; }
         config::push_history("search_history", &self.mask, 30); config::save();
         let mask = util::Mask::new(&self.mask);
-        let (dir, text, case, regex, subdirs, hidden) = (util::expand_user(&self.dir), self.text.clone(), self.case, self.regex, self.subdirs, self.hidden);
+        let (dir, text, case, regex, subdirs, hidden) = (d, self.text.clone(), self.case, self.regex, self.subdirs, self.hidden);
         let re = if text.is_empty() { None } else if regex { match regex::bytes::RegexBuilder::new(&text).case_insensitive(!case).build() { Ok(r) => Some(r), Err(e) => { self.status = e.to_string(); return; } } }
             else { regex::bytes::RegexBuilder::new(&regex::escape(&text)).case_insensitive(!case).build().ok() };
         let (tx, rx) = mpsc::channel();
@@ -553,12 +366,16 @@ impl Search {
         if let Some((rx, _)) = &self.running {
             let mut done = None;
             while let Ok(m) = rx.try_recv() { match m { SMsg::Found(p) => self.results.push(p), SMsg::Dir(d) => self.status = d, SMsg::Done(n) => done = Some(n) } }
-            if let Some(n) = done { if !self.text.is_empty() { self.results.sort(); } self.running = None; self.status = trf!("%d file(s) found.", n); } else { ui.repaint_after(Duration::from_millis(80)); }
+            if let Some(n) = done { if !self.text.is_empty() { self.results.sort(); } self.running = None; self.status = trf!("%d file(s) found.", n); if !self.results.is_empty() { ui.request_focus(Id::new(("s-res", self.id))); } } else { ui.repaint_after(Duration::from_millis(80)); }
         }
         ui.rect = ui.rect.shrink(8.0);
         let lw = 160.0;
         let r = crate::dialogs::row(ui, &tr("Search for:"), lw);
         let h = config::strings("search_history");
+        if std::mem::take(&mut self.first) { let id = Id::new(("s-mask", self.id)); ui.request_focus(id); ui.text_edit_select_all(id, &self.mask); }
+        // in the list Enter goes to the file
+        let list_id = Id::new(("s-res", self.id));
+        let in_list = ui.focused_id() == Some(list_id) && !self.results.is_empty();
         let r1 = ui.combo_edit(Id::new(("s-mask", self.id)), r, &mut self.mask, &h);
         let r = crate::dialogs::row(ui, &tr("Search in:"), lw);
         let r2 = ui.text_edit(Id::new(("s-dir", self.id)), r, &mut self.dir);
@@ -574,7 +391,7 @@ impl Search {
         let r = ui.take_top(rh + 8.0);
         let c = r.split_h(&[Len::Px(130.0), Len::Px(130.0), Len::Px(130.0), Len::Px(130.0), Len::Px(150.0), Len::Fill(1.0)], 6.0);
         let running = self.running.is_some();
-        if (ui.button_default(c[0], &tr(if running { "Stop" } else { "Start search" })).clicked) || ((r1.submitted || r2.submitted || r3.submitted || ui.key(Key::Enter, Mods::NONE)) && !running) {
+        if (ui.button_default(c[0], &tr(if running { "Stop" } else { "Start search" })).clicked) || ((r1.submitted || r2.submitted || r3.submitted || (!in_list && ui.key(Key::Enter, Mods::NONE))) && !running) {
             if running { if let Some((_, s)) = &self.running { s.store(true, Ordering::Relaxed); } } else { self.start(ui); }
         }
         let cur = self.results.get(self.st.cursor).cloned();
@@ -585,7 +402,8 @@ impl Search {
         ui.take_top(6.0);
         let status = ui.take_bottom(rh + 4.0);
         ui.label(status, &elide(FontId::Sans, ui.font_size(), &self.status, status.w));
-        let resp = ui.list_box(Id::new(("s-res", self.id)), ui.rect, &self.results, &mut self.st, true);
+        if !in_list { ui.focusable(list_id); }
+        let resp = ui.list_box(list_id, ui.rect, &self.results, &mut self.st, in_list);
         if (resp.double_clicked.is_some() || resp.activated.is_some()) && let Some(p) = self.results.get(self.st.cursor) { actions.push(WinAction::GoTo(p.clone())); }
         if ui.key(Key::F(3), Mods::NONE) && let Some(p) = &cur { actions.push(WinAction::View(p.clone(), self.results.clone())); }
         if ui.key(Key::F(4), Mods::NONE) && let Some(p) = &cur { actions.push(WinAction::Edit(p.clone())); }
@@ -742,11 +560,12 @@ impl MultiRename {
         let mut tcols = [Column::new(tr("Old name"), 380.0), Column::new(tr("New name"), 380.0)];
         let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
         let (files, nn) = (&self.files, &names);
-        ui.table(Id::new(("mr-t", self.id)), ui.rect, &mut tcols, files.len(), &mut self.st, &opts, &mut |ui, r, c, cr, sel| {
+        let resp = ui.table(Id::new(("mr-t", self.id)), ui.rect, &mut tcols, files.len(), &mut self.st, &opts, &mut |ui, r, c, cr, sel| {
             let t = ui.theme().clone();
             let (s, col) = if c == 0 { (util::basename(&files[r]), if sel { t.selection_text } else { t.text }) } else { match &nn[r] { Ok(n) => (n.clone(), if sel { t.selection_text } else if *n != util::basename(&files[r]) { Color::rgb(30, 130, 60) } else { t.text }), Err(e) => (e.clone(), Color::rgb(210, 50, 50)) } };
             ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Sans, ui.font_size(), col, 0.0);
         });
+        if let Some(r) = resp.clicked { self.st.cursor = r; }
         let b = bot.split_h(&[Len::Px(140.0), Len::Px(140.0), Len::Fill(1.0), Len::Px(120.0)], 8.0);
         if ui.button_default(b[0], &tr("Start!")).clicked {
             let mut errs = Vec::new(); let mut undo = Vec::new();
@@ -805,34 +624,57 @@ impl MultiRename {
 
 // ---------------------------------------------------------------- compare files
 
-pub struct Compare { id: u64, a: String, b: String, rows: Vec<(Option<usize>, String, Option<usize>, String, u8)>, st: TableState, ndiff: usize, binary: bool }
+pub struct Compare { id: u64, a: String, b: String, rows: Vec<CompareRow>, st: TableState, ndiff: usize, binary: bool, loading: Option<mpsc::Receiver<Compared>>, loaded: bool }
 
-impl Compare {
-    fn new(id: u64, a: &str, b: &str) -> Self { let mut c = Compare { id, a: a.into(), b: b.into(), rows: vec![], st: TableState::default(), ndiff: 0, binary: false }; c.load(); c }
-    fn load(&mut self) {
-        self.binary = !util::is_text_file(&self.a) || !util::is_text_file(&self.b);
-        let get = |p: &str| if self.binary { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(p).and_then(|f| f.take(4 << 20).read_to_end(&mut d)); hexdump(&d) } else { read_text(p, 32 << 20).0 };
-        let (ta, tb) = (get(&self.a), get(&self.b));
-        let diff = similar::TextDiff::from_lines(&ta, &tb);
-        self.rows.clear(); self.ndiff = 0;
-        let mut prev_eq = true;
-        for op in diff.ops() {
-            for ch in diff.iter_changes(op) {
-                let line = ch.value().trim_end_matches('\n').to_string();
-                match ch.tag() {
-                    similar::ChangeTag::Equal => { self.rows.push((ch.old_index(), line.clone(), ch.new_index(), line, 0)); prev_eq = true; }
-                    similar::ChangeTag::Delete => { if prev_eq { self.ndiff += 1; } prev_eq = false; self.rows.push((ch.old_index(), line, None, String::new(), 1)); }
-                    similar::ChangeTag::Insert => {
-                        if prev_eq { self.ndiff += 1; } prev_eq = false;
-                        // pair with a preceding unpaired delete (changed line)
-                        if let Some(r) = self.rows.iter_mut().rev().take_while(|r| r.4 != 0).find(|r| r.4 == 1 && r.2.is_none()) { r.2 = ch.new_index(); r.3 = line; r.4 = 3; }
-                        else { self.rows.push((None, String::new(), ch.new_index(), line, 2)); }
-                    }
-                }
+type CompareRow = (Option<usize>, String, Option<usize>, String, u8);
+/// Rows, number of differences, whether the files are binary.
+type Compared = (Vec<CompareRow>, usize, bool);
+
+pub fn compare_files(a: &str, b: &str) -> Compared {
+    let binary = !util::is_text_file(a) || !util::is_text_file(b);
+    let get = |p: &str| if binary { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(p).and_then(|f| f.take(4 << 20).read_to_end(&mut d)); hexdump(&d) } else { read_text(p, 32 << 20).0 };
+    let (ta, tb) = (get(a), get(b));
+    // after this time the rest is compared less exactly
+    let diff = similar::TextDiff::configure().timeout(std::time::Duration::from_secs(3)).diff_lines(&ta, &tb);
+    let (mut rows, mut ndiff): (Vec<CompareRow>, usize) = (Vec::new(), 0);
+    let mut prev_eq = true;
+    // deleted lines of this difference that have no new line beside them yet
+    let mut open = 0;
+    for op in diff.ops() {
+        for ch in diff.iter_changes(op) {
+            let line = ch.value().trim_end_matches('\n').to_string();
+            if ch.tag() == similar::ChangeTag::Equal { rows.push((ch.old_index(), line.clone(), ch.new_index(), line, 0)); prev_eq = true; continue; }
+            if prev_eq { ndiff += 1; open = rows.len(); }
+            prev_eq = false;
+            if ch.tag() == similar::ChangeTag::Delete { rows.push((ch.old_index(), line, None, String::new(), 1)); continue; }
+            while open < rows.len() && rows[open].4 != 1 { open += 1; }
+            match rows.get_mut(open) {
+                Some(r) => { r.2 = ch.new_index(); r.3 = line; r.4 = 3; }
+                None => rows.push((None, String::new(), ch.new_index(), line, 2)),
             }
         }
     }
+    (rows, ndiff, binary)
+}
+
+impl Compare {
+    fn new(id: u64, a: &str, b: &str) -> Self { Compare { id, a: a.into(), b: b.into(), rows: vec![], st: TableState::default(), ndiff: 0, binary: false, loading: None, loaded: false } }
+    /// Compares in the background: with large or very different files that takes a while.
+    fn load(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        let (a, b) = (self.a.clone(), self.b.clone());
+        std::thread::spawn(move || { let _ = tx.send(compare_files(&a, &b)); });
+        self.loading = Some(rx); self.loaded = true;
+    }
     fn draw(&mut self, ui: &mut Ui) -> bool {
+        if !self.loaded { self.load(); }
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok((rows, n, bin)) => { self.rows = rows; self.ndiff = n; self.binary = bin; self.loading = None; }
+                Err(mpsc::TryRecvError::Disconnected) => self.loading = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         let rh = ui.row_height();
         let bar = ui.take_top(rh + 10.0).shrink2(6.0, 4.0);
         let c = bar.split_h(&[Len::Px(150.0), Len::Px(150.0), Len::Px(110.0), Len::Fill(1.0)], 6.0);
@@ -840,7 +682,8 @@ impl Compare {
         if ui.button(c[0], &tr("Previous difference")).clicked { jump = -1; }
         if ui.button(c[1], &tr("Next difference")).clicked { jump = 1; }
         if ui.button(c[2], &tr("Reload")).clicked { self.load(); }
-        ui.label(c[3], &format!("{}   {}", trf!("%d difference(s)", self.ndiff), if self.binary { "(hex)" } else { "" }));
+        if self.loading.is_some() { ui.label(c[3], &tr("Comparing…")); ui.repaint_after(std::time::Duration::from_millis(30)); }
+        else { ui.label(c[3], &format!("{}   {}", trf!("%d difference(s)", self.ndiff), if self.binary { "(hex)" } else { "" })); }
         if ui.key(Key::F(8), Mods::NONE) || ui.key(Key::Char('n'), Mods::NONE) { jump = 1; }
         if ui.key(Key::F(7), Mods::NONE) || ui.key(Key::Char('p'), Mods::NONE) { jump = -1; }
         if jump != 0 && !self.rows.is_empty() {
@@ -857,7 +700,7 @@ impl Compare {
         let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: false, grid: true, sort: None, keyboard: true };
         let rows = &self.rows;
         let dark = ui.theme().dark_mode;
-        ui.table(Id::new(("cmp", self.id)), ui.rect, &mut cols, rows.len(), &mut self.st, &opts, &mut |ui, r, c, cr, sel| {
+        let resp = ui.table(Id::new(("cmp", self.id)), ui.rect, &mut cols, rows.len(), &mut self.st, &opts, &mut |ui, r, c, cr, sel| {
             let (ia, ta, ib, tb, k) = &rows[r];
             let bg = match (k, c < 2) { (1, true) | (3, true) => Some(if dark { Color::rgb(90, 40, 40) } else { Color::rgb(255, 220, 220) }), (2, false) | (3, false) => Some(if dark { Color::rgb(35, 80, 45) } else { Color::rgb(215, 245, 215) }), (1, false) | (2, true) => Some(if dark { Color::rgb(50, 50, 50) } else { Color::rgb(238, 238, 238) }), _ => None };
             if let Some(b) = bg && !sel { ui.fill(cr, b); }
@@ -866,6 +709,7 @@ impl Compare {
             let s = match c { 0 => ia.map(|i| (i + 1).to_string()).unwrap_or_default(), 1 => ta.replace('\t', "    "), 2 => ib.map(|i| (i + 1).to_string()).unwrap_or_default(), _ => tb.replace('\t', "    ") };
             ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Mono, ui.font_size() - 1.0, if c % 2 == 0 { fg.with_alpha(150) } else { fg }, if c % 2 == 0 { 1.0 } else { 0.0 });
         });
+        if let Some(r) = resp.clicked { self.st.cursor = r; }
         !close_key(ui)
     }
 }
@@ -1053,7 +897,7 @@ pub fn quick_view(ui: &mut Ui, r: Rect, e: Option<&Entry>, fs: &Fs) {
     QV.with(|q| {
         let mut q = q.borrow_mut();
         if q.as_ref().is_none_or(|x| x.0.0 != e.path || x.0.1 != e.mtime) {
-            let text = if util::is_text_file(&e.path) { read_text(&e.path, 1 << 20).0 } else { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(&e.path).and_then(|f| f.take(64 << 10).read_to_end(&mut d)); hexdump(&d) };
+            let text = if lister::is_text(&e.path) { lister::read_start(&e.path, 1 << 20) } else { let mut d = Vec::new(); use std::io::Read; let _ = std::fs::File::open(&e.path).and_then(|f| f.take(64 << 10).read_to_end(&mut d)); hexdump(&d) };
             let mut b = TextBuffer::new(&text); b.read_only = true; b.wrap = true; b.line_numbers = false;
             *q = Some(((e.path.clone(), e.mtime), b));
         }
@@ -1114,10 +958,10 @@ mod tests {
 
     #[test]
     fn a_moved_picture_stays_in_sight() {
-        assert_eq!(keep_visible(50.0, 400.0, 800.0), 50.0);
+        assert_eq!(crate::imageview::keep_visible(50.0, 400.0, 800.0), 50.0);
         for (size, window) in [(400.0, 800.0), (4000.0, 800.0), (10.0, 800.0), (400.0, 50.0)] {
             for pan in [-1e9, 1e9] {
-                let left = (window - size) / 2.0 + keep_visible(pan, size, window);
+                let left = (window - size) / 2.0 + crate::imageview::keep_visible(pan, size, window);
                 assert!(left < window.max(1.0) && left + size > 0.0, "{size} {window} {pan}");
             }
         }

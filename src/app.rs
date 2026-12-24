@@ -31,6 +31,8 @@ pub struct PixelApp {
     pub next_tab_id: u64,
     pub drives: Vec<util::Drive>,
     pub drives_at: std::time::Instant,
+    /// Look for drives in this frame.
+    pub drives_now: bool,
     #[allow(clippy::type_complexity)]
     drives_rx: Option<std::sync::mpsc::Receiver<Vec<(String, String, &'static str)>>>,
     pub update_check: Option<std::sync::mpsc::Receiver<Result<(String, String), String>>>,
@@ -39,6 +41,10 @@ pub struct PixelApp {
     /// Last saved tab layout, to save again as soon as it changes.
     pub saved_tabs: String,
     pub saved_at: std::time::Instant,
+    /// Open the list of earlier commands in the next frame.
+    pub cmd_history: bool,
+    /// Size of the window when it is not maximized, and whether it is.
+    pub win_size: (f32, f32), pub maximized: bool,
 }
 
 pub const LIST_ID: Id = Id(0x5ce1_1157);
@@ -51,8 +57,8 @@ impl PixelApp {
     pub fn new(waker: Waker, args: &[String]) -> Self {
         let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left" }, Side { tabs: vec![], active: 0, key: "right" }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
-            clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_rx: None, update_check: None,
-            update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now() };
+            clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_now: false, drives_rx: None, update_check: None,
+            update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now(), cmd_history: false, win_size: (0.0, 0.0), maximized: false };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
             let key = app.sides[s].key;
@@ -70,7 +76,7 @@ impl PixelApp {
                     while !util::is_abs(&up) || !std::path::Path::new(&up).is_dir() { if util::is_root(&up) || !util::is_abs(&up) { up = util::home_str(); break; } up = util::parent_dir(&up); }
                     if p.set_location(&up, None, true, false).is_err() { continue; }
                 }
-                if let Some(m) = t.get("mode").and_then(|v| v.as_str()) { p.mode = Mode::from_name(m); }
+                if let Some(m) = t.get("mode").and_then(|v| v.as_str()) { p.set_mode(Mode::from_name(m)); }
                 p.locked = t.get("locked").and_then(|v| v.as_bool()).unwrap_or(false);
                 p.lock_nav = t.get("lock_nav").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Some(c) = t.get("sort").and_then(|v| v.as_array()) {
@@ -102,7 +108,9 @@ impl PixelApp {
         let side = |s: &Side| {
             let tabs: Vec<serde_json::Value> = s.tabs.iter().filter(|p| !matches!(p.fs, Fs::Results(_))).map(|p| serde_json::json!({
                 "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "sort": [p.sort_col, p.sort_desc] })).collect();
-            serde_json::json!({"tabs": tabs, "active": s.active})
+            // search results are not saved, the tabs behind them move up
+            let active = s.tabs[..s.active].iter().filter(|p| !matches!(p.fs, Fs::Results(_))).count().min(tabs.len().saturating_sub(1));
+            serde_json::json!({"tabs": tabs, "active": active})
         };
         serde_json::json!([side(&self.sides[0]), side(&self.sides[1])])
     }
@@ -122,6 +130,8 @@ impl PixelApp {
             for (i, s) in self.sides.iter().enumerate() { c.set(s.key, st[i].clone()); }
             c.set("active_panel", if self.active == 0 { "left" } else { "right" });
             c.set("splitter", self.splitter as f64);
+            if self.win_size.0 > 0.0 { c.set("window_size", serde_json::json!([self.win_size.0.round(), self.win_size.1.round()])); }
+            c.set("maximized", self.maximized);
             let p = self.ap();
             c.set("columns", serde_json::Value::Array(p.columns.iter().map(|x| serde_json::json!(x.width)).collect()));
             c.save();
@@ -156,7 +166,7 @@ impl PixelApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.drives_rx = None,
                 Err(_) => {}
             }
-        } else if self.drives_at.elapsed() > Duration::from_secs(5) {
+        } else if std::mem::take(&mut self.drives_now) || self.drives_at.elapsed() > Duration::from_secs(5) {
             self.drives_at = std::time::Instant::now();
             let (tx, rx) = std::sync::mpsc::channel();
             let w = self.waker.clone();
@@ -169,6 +179,8 @@ impl PixelApp {
     pub fn frame(&mut self, ui: &mut Ui) {
         if debug() { eprintln!("{:?} frame keys={} dialogs={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 100000, ui.input().keys.len(), self.dialogs.len()); }
         self.apply_theme(ui);
+        self.maximized = ui.is_maximized();
+        if !self.maximized { let r = ui.window_rect(); self.win_size = (r.w, r.h); }
         // before poll_jobs: a job that ends there was still open for the user until now
         let was_open = !self.dialogs.is_empty() || !self.jobs.is_empty();
         self.poll_jobs(ui);
@@ -187,7 +199,8 @@ impl PixelApp {
         self.draw_menu(ui, menu_r);
         if config::b("show_buttonbar") { let r = ui.take_top(38.0); self.draw_buttonbar(ui, r); }
         if config::b("show_fkeys") { let r = ui.take_bottom(rh + 14.0); self.draw_fkeys(ui, r); }
-        if config::b("show_cmdline") { let r = ui.take_bottom(rh + 10.0); self.draw_cmdline(ui, r); }
+        // also when it is switched off, as long as something is typed there
+        if config::b("show_cmdline") || self.cmd_focus || self.cmd_history || !self.cmdline.is_empty() || ui.focused_id() == Some(CMD_ID) { let r = ui.take_bottom(rh + 10.0); self.draw_cmdline(ui, r); }
         self.tab_hover = None;
         let body = ui.rect.shrink2(8.0, 4.0);
         let mut ratio = self.splitter;
@@ -382,7 +395,7 @@ impl PixelApp {
             if !dropped.is_empty() {
                 self.active = s;
                 let paths: Vec<String> = dropped.into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                match self.sides[s].cur().drop_folder(&paths) { Some(f) => self.dialogs.push(Dialog::drop_choice(paths, f)), None => self.drop_files(ui, paths) }
+                match self.sides[s].cur().drop_folder(&paths) { Some(f) => { let mv = ui.mods().shift; self.drop_to(paths, f, mv) } None => self.drop_files(ui, paths) }
             }
         }
     }
@@ -404,10 +417,11 @@ impl PixelApp {
     pub fn go_drive(&mut self, ui: &mut Ui, s: usize, path: &str) {
         // remember the last folder per drive and side
         thread_local! { static LAST: std::cell::RefCell<std::collections::HashMap<(usize, String), String>> = Default::default(); }
-        let cur = self.sides[s].cur().inner.clone();
-        if let Some(d) = self.drives.iter().filter(|d| cur.starts_with(&d.path)).max_by_key(|d| d.path.len()) { LAST.with(|l| l.borrow_mut().insert((s, d.path.clone()), cur.clone())); }
+        let cur = self.sides[s].cur().local_dir().unwrap_or_default();
+        let below = |d: &util::Drive| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()));
+        if let Some(d) = self.drives.iter().filter(|d| below(d)).max_by_key(|d| d.path.len()) { LAST.with(|l| l.borrow_mut().insert((s, d.path.clone()), cur.clone())); }
         let target = LAST.with(|l| l.borrow().get(&(s, path.to_string())).cloned()).filter(|p| std::path::Path::new(p).is_dir()).unwrap_or_else(|| path.to_string());
-        if let Err(e) = self.sides[s].cur_mut().set_location(&target, None, true, false) { self.error(&e); }
+        if let Err(e) = self.set_location_checked(s, &target) { self.error(&e); }
         self.focus_list(ui);
     }
 
@@ -486,7 +500,9 @@ impl PixelApp {
             PanelEvent::HistoryMenu => { self.active = s; ui.open_popup_at_mouse(Id::new(("hist-menu", s))); }
             PanelEvent::HotlistMenu => { self.active = s; ui.open_popup_at_mouse(Id::new("hotlist-menu")); }
             PanelEvent::Rename(e, n) => self.rename_entry(ui, s, e, n),
-            PanelEvent::Error(m) => self.error(&m),
+            PanelEvent::GoUp => self.go_up(s),
+            PanelEvent::GoRoot => self.go_root(s),
+            PanelEvent::GoTo(p) => if let Err(e) = self.set_location_checked(s, &p) { self.error(&e); },
         }
     }
 
@@ -497,17 +513,80 @@ impl PixelApp {
         ui.popup_menu(Id::new(("hist-menu", s)), |m| {
             for (i, h) in hist.iter().enumerate().rev() { if m.item_ex(h, "", true, Some(i == pos)) { jump = Some(i); } }
         });
-        if let Some(i) = jump && let Err(e) = self.sides[s].cur_mut().hist_jump(i) { self.error(&e); }
+        if let Some(i) = jump { self.hist_jump(s, i); }
     }
 
     /// Locked tabs open a new tab when the folder changes.
-    pub fn set_location_checked(&mut self, s: usize, loc: &str) -> Result<(), String> {
+    pub fn set_location_checked(&mut self, s: usize, loc: &str) -> Result<(), String> { self.set_location_select(s, loc, None) }
+    pub fn set_location_select(&mut self, s: usize, loc: &str, select: Option<&str>) -> Result<(), String> {
+        if self.read_in_background(s, loc, select) { return Ok(()); }
         let p = self.sides[s].cur();
-        if p.locked && !p.lock_nav && loc != p.location() {
-            let cur = p.location();
-            self.add_tab(s, &cur, true)?;
+        if !p.locked || p.lock_nav || loc == p.location() { return self.sides[s].cur_mut().set_location(loc, select, true, false); }
+        let cur = p.location();
+        self.add_tab(s, &cur, true)?;
+        let r = self.sides[s].cur_mut().set_location(loc, select, true, false);
+        // no new tab for a folder that cannot be opened
+        if r.is_err() { let side = &mut self.sides[s]; side.tabs.remove(side.active); side.active -= 1; }
+        r
+    }
+    pub fn go_up(&mut self, s: usize) {
+        if let Some((loc, sel)) = self.sides[s].cur().up_target() && let Err(e) = self.set_location_select(s, &loc, sel.as_deref()) { self.error(&e); }
+    }
+    pub fn go_root(&mut self, s: usize) {
+        if let Some(loc) = self.sides[s].cur().root_target() && let Err(e) = self.set_location_checked(s, &loc) { self.error(&e); }
+    }
+    /// Folders on a server and large archives take long to read: that happens in the background with a progress window,
+    /// the panel changes afterwards. False: can be opened right away.
+    fn read_in_background(&mut self, s: usize, loc: &str, select: Option<&str>) -> bool {
+        const TITLE: &str = "Reading folder…";
+        let (spec, arc) = if crate::vfs::is_url(loc) { (crate::remote::parse_url(loc).ok(), None) } else { (None, crate::vfs::archive_in(loc)) };
+        let arc = arc.filter(|a| std::fs::metadata(a).is_ok_and(|m| m.len() > 2_000_000) && !crate::archive::is_cached(a));
+        let spec = spec.filter(|(sp, inner)| !crate::remote::is_ready(sp, inner));
+        if spec.is_none() && arc.is_none() { return false; }
+        // Enter pressed twice: one time is enough
+        if self.jobs.iter().any(|j| j.0.title == tr(TITLE)) { return true; }
+        let (loc, select) = (loc.to_string(), select.map(|x| x.to_string()));
+        let open = move |app: &mut PixelApp| if let Err(e) = app.set_location_select(s, &loc, select.as_deref()) { app.error(&e); };
+        if let Some((spec, inner)) = spec {
+            let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let (out, conn, sp, dir) = (slot.clone(), crate::remote::take(&spec), spec.clone(), inner.clone());
+            self.start_task(TITLE, 0, move |step| {
+                step(&dir, 0)?;
+                let mut c = match conn { Some(mut c) => if c.alive() { c } else { sp.connect()? }, None => sp.connect()? };
+                let r = c.list(&dir);
+                *out.lock().unwrap() = Some((c, r));
+                Ok(String::new())
+            }, move |app, _| {
+                let Some((c, r)) = slot.lock().unwrap().take() else { return };
+                match r {
+                    Ok(v) => { crate::remote::give(&spec, c, &inner, v); open(app); }
+                    Err(e) => { crate::remote::put_back(&spec, c); app.error(&format!("{}\n{inner}\n\n{e}", tr("Cannot read folder:"))); }
+                }
+            });
+        } else if let Some(arc) = arc {
+            let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let out = slot.clone();
+            self.start_task(TITLE, 0, move |step| {
+                step(&util::basename(&arc), 0)?;
+                let mt = std::fs::metadata(&arc).ok().and_then(|m| m.modified().ok());
+                *out.lock().unwrap() = Some((crate::archive::ArchiveFs::open(&arc)?, mt));
+                Ok(String::new())
+            }, move |app, _| if let Some((a, mt)) = slot.lock().unwrap().take() { crate::archive::put(a, mt); open(app); });
         }
-        self.sides[s].cur_mut().set_location(loc, None, true, false)
+        true
+    }
+    /// Go to an entry of the history of the active tab.
+    pub fn hist_jump(&mut self, s: usize, i: usize) {
+        let p = self.sides[s].cur();
+        let r = if p.locked && !p.lock_nav { match p.history.get(i).cloned() { Some(l) => self.set_location_checked(s, &l), None => Ok(()) } } else { self.sides[s].cur_mut().hist_jump(i) };
+        if let Err(e) = r { self.error(&e); }
+    }
+    /// Where a menu opened with the keyboard belongs: at the cursor in the list, or at the top of the list.
+    pub fn menu_place(&self, s: usize, at_cursor: bool) -> (f32, f32) {
+        let p = self.sides[s].cur();
+        let r = p.list_rect;
+        let row = if at_cursor && p.mode == Mode::Full { p.table.cursor.saturating_sub(p.table.scroll) + 2 } else { 1 };
+        (r.x + 30.0, (r.y + row as f32 * 28.0).min(r.bottom()))
     }
 
     // ------------------------------------------------------------ command line
@@ -520,6 +599,7 @@ impl PixelApp {
         ui.text_in(pr, &prompt, FontId::Sans, ui.font_size(), muted, 0.4);
         let hist = config::strings("cmd_history");
         if self.cmd_focus { ui.request_focus(CMD_ID); let n = self.cmdline.chars().count(); ui.text_edit_select(CMD_ID, n, n); self.cmd_focus = false; }
+        if std::mem::take(&mut self.cmd_history) && !hist.is_empty() { ui.request_focus(CMD_ID); ui.open_popup(CMD_ID.with("popup"), er.x, er.bottom()); }
         let resp = ui.combo_edit(CMD_ID, er, &mut self.cmdline, &hist);
         if resp.submitted { let shift = ui.mods().shift; self.run_cmdline(ui, shift); }
         if ui.has_focus(CMD_ID) {
@@ -584,10 +664,12 @@ impl PixelApp {
                     let tab_target = self.tab_hover.and_then(|(ts, ti)| self.sides[ts].tabs.get(ti)).and_then(|p| p.local_dir()).filter(|d| *d != src_dir);
                     if self.sides[from].cur().fs.is_local() && let Some(folder) = tab_target {
                         // dropped on a tab: into that tab's folder
-                        self.dialogs.push(Dialog::drop_choice(dragged, folder));
+                        let mv = ui.mods().shift; self.drop_to(dragged, folder, mv);
                     } else if self.sides[from].cur().fs.is_local() && let Some(folder) = self.sides[to].cur().drop_folder(&dragged) {
                         // dropped on a folder in the list: copy or move into it
-                        self.dialogs.push(Dialog::drop_choice(dragged, folder));
+                        let mv = ui.mods().shift; self.drop_to(dragged, folder, mv);
+                    } else if to != from && !config::b("confirm_drop") && self.sides[from].cur().fs.is_local() && let Some(folder) = self.sides[to].cur().local_dir() {
+                        let mv = ui.mods().shift; self.drop_to(dragged, folder, mv);
                     } else if to != from {
                         let mv = ui.mods().shift;
                         self.active = from;
@@ -609,19 +691,10 @@ impl PixelApp {
         let list_focused = ui.focused_id() == Some(LIST_ID);
         // global shortcuts from the command table (user hotkeys override)
         for (i, k, m) in ui.pending_keys() {
-            let mut hit = None;
-            for (cmd, _, _, _) in COMMANDS {
-                let sc = commands::shortcut(cmd);
-                if sc.is_empty() { continue; }
-                if let Some(s) = Shortcut::parse(&sc)
-                    && s.key == k && s.mods == m {
-                        // keys that the list needs only count when the list has focus
-                        let list_only = m == Mods::NONE && matches!(k, Key::Delete | Key::F(2)) || (m.ctrl && matches!(k, Key::Left | Key::Right | Key::Up | Key::Enter | Key::Char('c') | Key::Char('x') | Key::Char('v') | Key::Char('a')));
-                        if list_only && !list_focused { continue; }
-                        hit = Some(*cmd); break;
-                    }
-            }
-            if let Some(c) = hit { ui.consume_key(i); self.run_cmd(ui, c); return; }
+            // keys that the list needs only count when the list has focus
+            let list_only = m == Mods::NONE && matches!(k, Key::Delete | Key::F(2)) || (m.ctrl && matches!(k, Key::Left | Key::Right | Key::Up | Key::Enter | Key::Char('c') | Key::Char('x') | Key::Char('v') | Key::Char('a')));
+            if list_only && !list_focused { continue; }
+            if let Some(c) = commands::for_key(Shortcut { mods: m, key: k }) { ui.consume_key(i); self.run_cmd(ui, c); return; }
         }
         if ui.key(Key::Tab, Mods::NONE) && list_focused { self.active = 1 - self.active; return; }
         if ui.key(Key::Tab, Mods { ctrl: true, ..Mods::NONE }) { self.run_cmd(ui, "cm_NextTab"); return; }
@@ -634,7 +707,6 @@ impl PixelApp {
         let none = Mods::NONE;
         let shift = Mods { shift: true, ..none }; let ctrl = Mods { ctrl: true, ..none }; let alt = Mods { alt: true, ..none };
         let a = self.active;
-        macro_rules! nav { ($e:expr) => { if let Err(e) = $e { self.error(&e); } }; }
         if ui.key(Key::Enter, none) {
             if !self.cmdline.trim().is_empty() { self.run_cmdline(ui, false); } else { self.open_current(ui); }
             return;
@@ -645,13 +717,13 @@ impl PixelApp {
             if let Some(e) = e && !e.is_dir && matches!(self.ap().fs, Fs::Local) { util::open_terminal(&self.ap().cwd(), Some(&util::shell_quote(&e.path)), true); }
             return;
         }
-        if ui.key(Key::Backspace, none) { if !self.cmdline.is_empty() { self.cmdline.pop(); } else { nav!(self.ap_mut().go_up()); } return; }
-        if ui.key(Key::PageUp, ctrl) { nav!(self.ap_mut().go_up()); return; }
+        if ui.key(Key::Backspace, none) { if !self.cmdline.is_empty() { self.cmdline.pop(); } else { self.go_up(a); } return; }
+        if ui.key(Key::PageUp, ctrl) { self.go_up(a); return; }
         if ui.key(Key::PageDown, ctrl) { let e = self.ap().current().cloned(); if e.is_some_and(|e| e.is_dir || crate::archive::is_archive_name(&e.name)) { self.open_current(ui); } return; }
-        if ui.key(Key::Char('\\'), ctrl) || ui.key(Key::Char('/'), ctrl) { nav!(self.ap_mut().go_root()); return; }
-        if ui.key(Key::Left, alt) { nav!(self.ap_mut().go_back()); return; }
-        if ui.key(Key::Right, alt) { nav!(self.ap_mut().go_forward()); return; }
-        if ui.key(Key::Down, alt) { ui.open_popup_at_mouse(Id::new(("hist-menu", a))); return; }
+        if ui.key(Key::Char('\\'), ctrl) || ui.key(Key::Char('/'), ctrl) { self.go_root(a); return; }
+        if ui.key(Key::Left, alt) { let i = self.ap().hist_pos; if i > 0 { self.hist_jump(a, i - 1); } return; }
+        if ui.key(Key::Right, alt) { let i = self.ap().hist_pos + 1; self.hist_jump(a, i); return; }
+        if ui.key(Key::Down, alt) { let (x, y) = self.menu_place(a, false); ui.open_popup(Id::new(("hist-menu", a)), x, y); return; }
         if ui.key(Key::Insert, none) { let p = self.ap_mut(); let r = p.table.cursor; p.toggle_mark(r, None); p.select_row(r + 1); return; }
         if self.cmdline.is_empty() && ui.key(Key::Space, none) {
             let p = self.ap_mut();
@@ -663,6 +735,7 @@ impl PixelApp {
                 }
             return;
         }
+        if self.ap().mode == Mode::Tree && self.ap().fs.is_local() && ui.pending_keys().iter().any(|(_, k, m)| m.shift && matches!(k, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End)) { return; }
         // Shift+cursor / Ctrl+Shift+cursor marks
         for k in [Key::Up, Key::Down, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
             let cs = Mods { ctrl: true, shift: true, ..none };
@@ -670,10 +743,13 @@ impl PixelApp {
                 let p = self.ap_mut();
                 let n = p.entries.len(); if n == 0 { return; }
                 let row = p.table.cursor;
-                let page = if p.mode == Mode::Full { 20 } else { p.brief_rows.max(1) };
-                let target = match k { Key::Up => row.saturating_sub(1), Key::Down => row + 1, Key::Home => 0, Key::End => n - 1, Key::PageUp => row.saturating_sub(page), _ => row + page }.min(n - 1);
+                let thumbs = p.mode == Mode::Thumbs;
+                let step = if thumbs { p.brief_cols.max(1) } else { 1 };
+                // the same steps as without Shift
+                let page = if p.mode == Mode::Full { p.full_rows.saturating_sub(1).max(1) } else { let n = p.brief_rows * p.brief_cols; if thumbs { n } else { n.saturating_sub(1) }.max(1) };
+                let target = match k { Key::Up => row.saturating_sub(step), Key::Down => row + step, Key::Home => 0, Key::End => n - 1, Key::PageUp => row.saturating_sub(page), _ => row + page }.min(n - 1);
                 let st = p.current().filter(|e| !e.is_up()).map(|e| !p.marked.contains(&e.name));
-                let rng: Vec<usize> = if matches!(k, Key::Up | Key::Down) { vec![row] } else if target > row { (row..target).collect() } else { (target + 1..=row).collect() };
+                let rng: Vec<usize> = if step == 1 && matches!(k, Key::Up | Key::Down) { vec![row] } else if target > row { (row..target).collect() } else { (target + 1..=row).collect() };
                 for r in rng { p.toggle_mark(r, Some(st.unwrap_or(true))); }
                 p.select_row(target);
                 return;
@@ -681,16 +757,22 @@ impl PixelApp {
         }
         // + - * / selection
         let main_kb = config::b("plusminus_main") && self.cmdline.is_empty() && self.ap().qs_buffer.is_empty();
-        if ui.key(Key::NumPlus, none) || (main_kb && (ui.key(Key::Char('+'), none) || ui.key(Key::Char('+'), shift))) { self.run_cmd(ui, "cm_SelectGroup"); return; }
-        if ui.key(Key::NumMinus, none) || (main_kb && ui.key(Key::Char('-'), none)) { self.run_cmd(ui, "cm_UnselectGroup"); return; }
+        // by the typed character: where + - * lie depends on the keyboard (German: * is Shift and +)
+        let typed_op = if main_kb { match ui.peek_text() { "+" => Some("cm_SelectGroup"), "-" => Some("cm_UnselectGroup"), "*" => Some("cm_InvertSelection"), _ => None } } else { None };
+        if let Some(c) = typed_op && !ui.pending_keys().iter().any(|(_, k, _)| matches!(k, Key::NumPlus | Key::NumMinus | Key::NumMul)) {
+            for (i, _, _) in ui.pending_keys() { ui.consume_key(i); }
+            let _ = ui.take_text(); self.run_cmd(ui, c); return;
+        }
+        if ui.key(Key::NumPlus, none) { self.run_cmd(ui, "cm_SelectGroup"); return; }
+        if ui.key(Key::NumMinus, none) { self.run_cmd(ui, "cm_UnselectGroup"); return; }
         if ui.key(Key::NumPlus, ctrl) || ui.key(Key::Char('+'), ctrl) || ui.key(Key::Char('='), ctrl) { self.run_cmd(ui, "cm_SelectAll"); return; }
         if ui.key(Key::NumMinus, ctrl) || ui.key(Key::Char('-'), ctrl) { self.run_cmd(ui, "cm_ClearAll"); return; }
         if ui.key(Key::NumPlus, alt) { self.ap_mut().select_same_ext(true); return; }
         if ui.key(Key::NumMinus, alt) { self.ap_mut().select_same_ext(false); return; }
-        if ui.key(Key::NumMul, none) || (main_kb && (ui.key(Key::Char('*'), none) || ui.key(Key::Char('*'), shift))) { self.run_cmd(ui, "cm_InvertSelection"); return; }
+        if ui.key(Key::NumMul, none) { self.run_cmd(ui, "cm_InvertSelection"); return; }
         if ui.key(Key::NumMul, shift) { self.run_cmd(ui, "cm_ExchangeSelBoth"); return; }
         if ui.key(Key::NumDiv, none) { self.run_cmd(ui, "cm_RestoreSelection"); return; }
-        if ui.key(Key::Menu, none) { ui.open_popup_at_mouse(Id::new("ctx-menu")); return; }
+        if ui.key(Key::Menu, none) { let (x, y) = self.menu_place(a, true); ui.open_popup(Id::new("ctx-menu"), x, y); return; }
         if ui.key(Key::Escape, none) {
             let p = self.ap_mut();
             if !p.qs_buffer.is_empty() { p.qs_buffer.clear(); return; }
@@ -717,7 +799,7 @@ impl PixelApp {
         }
         let typed = ui.take_text();
         let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
-        if !typed.is_empty() && !ui.mods().ctrl && !ui.mods().alt && typed != " " {
+        if !typed.is_empty() && !ui.mods().ctrl && !ui.mods().alt && (typed != " " || !self.cmdline.is_empty()) {
             self.ap_mut().qs_buffer.clear();
             self.cmdline.push_str(&typed);
             self.cmd_focus = true;

@@ -36,7 +36,10 @@ pub enum PanelEvent {
     HistoryMenu,
     HotlistMenu,
     Rename(Entry, String),
-    Error(String),
+    GoUp,
+    GoRoot,
+    /// Another folder was chosen in the panel (path bar, tree).
+    GoTo(String),
 }
 
 pub struct Panel {
@@ -62,8 +65,15 @@ pub struct Panel {
     pub renaming: Option<(String, String)>,
     pub saved_selection: Vec<String>,
     pub columns: Vec<Column>,
-    sizes_rx: Option<mpsc::Receiver<(String, u64)>>,
+    /// Folder sizes being computed; several can run at the same time.
+    sizes_rx: Vec<mpsc::Receiver<(String, u64)>>,
     sizes_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The folder shown in the tree view: commands work on it there.
+    tree_entry: Option<Entry>,
+    /// Looking at the visible files takes long here (network drive), so it is not done.
+    slow_drive: bool,
+    /// Place of the list in the window (last frame).
+    pub list_rect: Rect,
     last_check: Instant,
     dir_mtime: Option<std::time::SystemTime>,
     tree_open: HashSet<String>,
@@ -75,7 +85,7 @@ pub struct Panel {
     /// Something is being dragged: outline the folder under the pointer.
     pub drop_hint: bool,
     /// Rows that fit into the full view (last frame).
-    full_rows: usize,
+    pub full_rows: usize,
     /// (cursor, unit, lines) of the last brief/thumbnail frame: the view follows the cursor only when this changes.
     brief_seen: (usize, usize, usize),
 }
@@ -91,7 +101,7 @@ impl Panel {
         Panel { id: Id::new(("panel", key)), fs: Fs::Local, inner: String::new(), all: vec![], entries: vec![], marked: HashSet::new(), sort_col: COL_NAME,
             sort_desc: false, filter_fn_pat: None, user_filter: UserFilter::All, mode: Mode::Full, table: TableState::default(), history: vec![], hist_pos: 0,
             locked: false, lock_nav: false, qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
-            columns, sizes_rx: None, sizes_stop: None, last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
+            columns, sizes_rx: Vec::new(), sizes_stop: None, tree_entry: None, slow_drive: false, list_rect: Rect::default(), last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
             brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, full_rows: 20, brief_seen: (0, 0, 0) }
     }
 
@@ -123,6 +133,7 @@ impl Panel {
         if !keep_marks { self.marked.clear(); self.filter_fn_pat = None; self.qs = QuickSearch::default(); self.qs_buffer.clear(); }
         self.stop_sizes();
         self.fs = fs; self.inner = inner;
+        self.slow_drive = false;
         self.all = entries;
         self.apply();
         let mut select = select.map(|s| s.to_string());
@@ -145,6 +156,7 @@ impl Panel {
         if let Fs::Local = self.fs { self.dir_mtime = mtime_of(&self.inner); }
         self.path_edit = None;
         self.renaming = None;
+        self.update_tree_entry();
         Ok(())
     }
 
@@ -171,28 +183,29 @@ impl Panel {
             None => self.select_row(row.min(self.entries.len().saturating_sub(1))),
         }
         if let Fs::Local = self.fs { self.dir_mtime = mtime_of(&self.inner); }
+        self.update_tree_entry();
     }
+    fn in_tree(&self) -> bool { self.mode == Mode::Tree && matches!(self.fs, Fs::Local) }
+    fn update_tree_entry(&mut self) { self.tree_entry = if self.in_tree() && !util::is_root(&self.inner) { vfs::local_entry(&self.inner, None) } else { None }; }
 
-    pub fn go_up(&mut self) -> Result<(), String> {
+    /// Location of the folder above and the name to select there. None at the top.
+    pub fn up_target(&self) -> Option<(String, Option<String>)> {
         match &self.fs {
-            Fs::Local => { if util::is_root(&self.inner) { return Ok(()); } let p = self.fs.parent(&self.inner); self.set_location(&p, None, true, false) }
-            Fs::Archive(a) => {
-                if self.inner.is_empty() { let arc = a.archive.clone(); let d = util::parent_dir(&arc); self.set_location(&d, Some(&util::basename(&arc)), true, false) }
-                else { let p = self.fs.parent(&self.inner); let l = vfs::location_of(&self.fs, &p); self.set_location(&l, None, true, false) }
-            }
-            Fs::Remote(_) => { if self.inner == "/" { return Ok(()); } let p = self.fs.parent(&self.inner); let l = vfs::location_of(&self.fs, &p); self.set_location(&l, None, true, false) }
-            Fs::Results(r) => { let b = r.base.clone(); self.set_location(&b, None, true, false) }
+            Fs::Local if util::is_root(&self.inner) => None,
+            Fs::Remote(_) if self.inner == "/" => None,
+            Fs::Archive(a) if self.inner.is_empty() => Some((util::parent_dir(&a.archive), Some(util::basename(&a.archive)))),
+            Fs::Results(r) => Some((r.base.clone(), None)),
+            _ => Some((vfs::location_of(&self.fs, &self.fs.parent(&self.inner)), None)),
         }
     }
-    pub fn go_root(&mut self) -> Result<(), String> {
+    pub fn root_target(&self) -> Option<String> {
         match &self.fs {
-            Fs::Local => { let mut p = self.inner.clone(); while !util::is_root(&p) { p = util::parent_dir(&p); } self.set_location(&p, None, true, false) }
-            Fs::Archive(_) | Fs::Remote(_) => { let r = if matches!(self.fs, Fs::Remote(_)) { "/" } else { "" }; let l = vfs::location_of(&self.fs, r); self.set_location(&l, None, true, false) }
-            Fs::Results(_) => Ok(()),
+            Fs::Local => { let mut p = self.inner.clone(); while !util::is_root(&p) { p = util::parent_dir(&p); } Some(p) }
+            Fs::Archive(_) => Some(vfs::location_of(&self.fs, "")),
+            Fs::Remote(_) => Some(vfs::location_of(&self.fs, "/")),
+            Fs::Results(_) => None,
         }
     }
-    pub fn go_back(&mut self) -> Result<(), String> { if self.hist_pos > 0 { self.hist_jump(self.hist_pos - 1) } else { Ok(()) } }
-    pub fn go_forward(&mut self) -> Result<(), String> { self.hist_jump(self.hist_pos + 1) }
     pub fn hist_jump(&mut self, i: usize) -> Result<(), String> {
         let Some(l) = self.history.get(i).cloned() else { return Ok(()) };
         // the position only moves if the folder still exists
@@ -266,7 +279,7 @@ impl Panel {
         let e = self.entries.get(self.hover_row?)?;
         (e.is_dir && !e.is_up() && !except.contains(&e.path) && self.fs.is_local() && !matches!(self.fs, Fs::Results(_))).then(|| e.path.clone())
     }
-    pub fn current(&self) -> Option<&Entry> { self.entries.get(self.table.cursor) }
+    pub fn current(&self) -> Option<&Entry> { if self.in_tree() { return self.tree_entry.as_ref(); } self.entries.get(self.table.cursor) }
     pub fn row_of(&self, name: &str) -> Option<usize> { self.entries.iter().position(|e| e.name == name) }
     pub fn select_row(&mut self, r: usize) { self.table.cursor = r.min(self.entries.len().saturating_sub(1)); self.show_cursor(); }
     pub fn select_name(&mut self, n: &str) { if let Some(r) = self.row_of(n) { self.select_row(r); } }
@@ -285,6 +298,7 @@ impl Panel {
 
     /// Marked entries, or the one under the cursor.
     pub fn selected(&self, allow_up: bool) -> Vec<Entry> {
+        if self.in_tree() { return self.tree_entry.iter().cloned().collect(); }
         let m: Vec<Entry> = self.entries.iter().filter(|e| self.marked.contains(&e.name)).cloned().collect();
         if !m.is_empty() { return m; }
         self.current().filter(|e| allow_up || !e.is_up()).cloned().into_iter().collect()
@@ -293,6 +307,7 @@ impl Panel {
     pub fn marked_entries(&self) -> Vec<Entry> { self.entries.iter().filter(|e| self.marked.contains(&e.name)).cloned().collect() }
 
     pub fn toggle_mark(&mut self, row: usize, state: Option<bool>) {
+        if self.in_tree() { return; }
         let Some(e) = self.entries.get(row) else { return };
         if e.is_up() { return; }
         let on = state.unwrap_or(!self.marked.contains(&e.name));
@@ -351,8 +366,7 @@ impl Panel {
         if items.is_empty() { return; }
         let spec = match &self.fs { Fs::Local | Fs::Results(_) => None, Fs::Remote(r) => Some(r.spec.clone()), _ => return };
         let (tx, rx) = mpsc::channel();
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let st = stop.clone();
+        let st = self.sizes_stop.get_or_insert_default().clone();
         std::thread::spawn(move || {
             let stopped = || st.load(std::sync::atomic::Ordering::Relaxed);
             let mut conn = spec.as_ref().and_then(|s| s.connect().ok());
@@ -366,16 +380,16 @@ impl Panel {
             }
             if let Some(c) = conn { c.quit(); }
         });
-        self.sizes_rx = Some(rx);
-        self.sizes_stop = Some(stop);
+        self.sizes_rx.push(rx);
     }
-    fn stop_sizes(&mut self) { if let Some(s) = self.sizes_stop.take() { s.store(true, std::sync::atomic::Ordering::Relaxed); } self.sizes_rx = None; }
+    fn stop_sizes(&mut self) { if let Some(s) = self.sizes_stop.take() { s.store(true, std::sync::atomic::Ordering::Relaxed); } self.sizes_rx.clear(); }
 
     /// Background work: folder sizes, change detection. Returns true if something changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        if let Some(rx) = &self.sizes_rx {
-            let new: std::collections::HashMap<String, u64> = rx.try_iter().collect();
+        if !self.sizes_rx.is_empty() {
+            let mut new: std::collections::HashMap<String, u64> = Default::default();
+            self.sizes_rx.retain(|rx| loop { match rx.try_recv() { Ok((n, s)) => { new.insert(n, s); } Err(e) => break e == mpsc::TryRecvError::Empty } });
             if !new.is_empty() {
                 for e in self.all.iter_mut().chain(self.entries.iter_mut()) { if e.is_dir && let Some(s) = new.get(&e.name) { e.dir_size = Some(*s); } }
                 changed = true;
@@ -385,10 +399,29 @@ impl Panel {
             self.last_check = Instant::now();
             if let Fs::Local = self.fs {
                 let m = mtime_of(&self.inner);
-                if m != self.dir_mtime || m.is_none() { self.refresh(); changed = true; }
+                if m != self.dir_mtime || m.is_none() || self.visible_changed() { self.refresh(); changed = true; }
             }
         }
         changed
+    }
+
+    /// Did a file on the screen get another size or date? The date of the folder does not tell that.
+    fn visible_changed(&mut self) -> bool {
+        if self.slow_drive { return false; }
+        let t = Instant::now();
+        let r = self.any_visible_changed();
+        self.slow_drive = t.elapsed() > Duration::from_millis(20);
+        r
+    }
+    fn any_visible_changed(&self) -> bool {
+        let (from, n) = match self.mode {
+            Mode::Full => (self.table.scroll, self.full_rows),
+            Mode::Brief => (self.table.scroll * self.brief_rows, self.brief_rows * self.brief_cols),
+            Mode::Thumbs => (self.table.scroll * self.brief_cols, self.brief_rows * self.brief_cols),
+            Mode::Tree => return false,
+        };
+        self.entries.iter().skip(from).take(n.min(200)).filter(|e| !e.is_dir && !e.is_link)
+            .any(|e| vfs::local_entry(&e.path, None).is_some_and(|x| (x.size, x.mtime, x.mode) != (e.size, e.mtime, e.mode)))
     }
 
     // ------------------------------------------------------------ quick search
@@ -443,7 +476,7 @@ impl Panel {
     }
     pub fn close_quick(&mut self, clear_filter: bool) { self.qs.open = false; if clear_filter { self.clear_quick_filter(); } }
 
-    pub fn set_mode(&mut self, m: Mode) { if self.mode != m { self.mode = m; self.table.scroll = 0; self.brief_seen = (0, 0, 0); } self.show_cursor(); }
+    pub fn set_mode(&mut self, m: Mode) { if self.mode != m { self.mode = m; self.table.scroll = 0; self.brief_seen = (0, 0, 0); self.update_tree_entry(); } self.show_cursor(); }
 
     // ------------------------------------------------------------ drawing
     /// Draw the panel (path bar, list, quick search, status line).
@@ -454,6 +487,7 @@ impl Panel {
         let (path_r, rest) = r.cut_top(rh + 6.0);
         let (status_r, rest) = rest.cut_bottom(rh + 2.0);
         let (list_r, qs_r) = if self.qs.open { let (a, b) = rest.cut_bottom(rh + 8.0); (b, Some(a)) } else { (rest, None) };
+        self.list_rect = list_r;
 
         // path bar: [history ▾] [path …] [* ~ .. ]
         let mut pr = Rect::new(path_r.x, path_r.y, path_r.w, path_r.h - 6.0);
@@ -464,9 +498,9 @@ impl Panel {
             ui.tooltip(&resp, id, tip);
             resp.clicked
         };
-        if btn(ui, &mut pr, "nav_up", &tr("Parent folder"), self.id.with("up")) { ev.push(PanelEvent::Focus); if let Err(e) = self.go_up() { ev.push(PanelEvent::Error(e)); } }
-        if btn(ui, &mut pr, "nav_home", &tr("Home folder"), self.id.with("home")) { ev.push(PanelEvent::Focus); if let Err(e) = self.set_location(&util::home_str(), None, true, false) { ev.push(PanelEvent::Error(e)); } }
-        if btn(ui, &mut pr, "nav_root", &tr("Root folder"), self.id.with("root")) { ev.push(PanelEvent::Focus); if let Err(e) = self.go_root() { ev.push(PanelEvent::Error(e)); } }
+        if btn(ui, &mut pr, "nav_up", &tr("Parent folder"), self.id.with("up")) { ev.push(PanelEvent::Focus); ev.push(PanelEvent::GoUp); }
+        if btn(ui, &mut pr, "nav_home", &tr("Home folder"), self.id.with("home")) { ev.push(PanelEvent::Focus); ev.push(PanelEvent::GoTo(util::home_str())); }
+        if btn(ui, &mut pr, "nav_root", &tr("Root folder"), self.id.with("root")) { ev.push(PanelEvent::Focus); ev.push(PanelEvent::GoRoot); }
         if btn(ui, &mut pr, "nav_history", &tr("History"), self.id.with("hist")) { ev.push(PanelEvent::HistoryMenu); }
         pr.w -= 4.0;
         let pid = self.id.with("path");
@@ -525,7 +559,7 @@ impl Panel {
                 }
             }
             match on_part {
-                Some(Some(p)) => { ev.push(PanelEvent::Focus); if let Err(e) = self.set_location(&p, None, true, false) { ev.push(PanelEvent::Error(e)); } }
+                Some(Some(p)) => { ev.push(PanelEvent::Focus); ev.push(PanelEvent::GoTo(p)); }
                 Some(None) => {}
                 None if resp.double_clicked => { ev.push(PanelEvent::Focus); ev.push(PanelEvent::HotlistMenu); }
                 None => if resp.clicked { ev.push(PanelEvent::Focus); },
@@ -613,6 +647,7 @@ impl Panel {
             self.qs_buffer.clear();
         }
         if let Some(r) = resp.double_clicked { ev.push(PanelEvent::Open(r)); }
+        else if resp.response.double_clicked && resp.row_under_mouse.is_none() && config::b("dblclick_up") { ev.push(PanelEvent::GoUp); }
         if let Some(r) = resp.activated { ev.push(PanelEvent::Open(r)); }
         if let Some(r) = resp.right_clicked {
             if config::b("mark_with_right_mouse") { if let Some(r) = r { self.toggle_mark(r, None); } } else { ev.push(PanelEvent::Context(r)); }
@@ -662,7 +697,11 @@ impl Panel {
             ui.text_in(cr.shrink2(6.0, 0.0), &s, font, fs, c, if real == COL_SIZE { 1.0 } else { 0.0 });
         };
         let mut table = self.table.clone();
-        let resp = ui.table(self.id.with("full"), r, &mut cols, self.entries.len(), &mut table, &opts, &mut cell);
+        let custom = |k: &str| config::with(|c| c.get(k).as_str().and_then(Color::from_hex));
+        let mut th = ui.theme().clone();
+        if let Some(c) = custom("color_bg") { th.base = c; }
+        if let Some(c) = custom("color_cursor") { th.selection = c; }
+        let resp = ui.with_theme(th, |ui| ui.table(self.id.with("full"), r, &mut cols, self.entries.len(), &mut table, &opts, &mut cell));
         self.table = table;
         self.full_rows = resp.rows_visible.max(1);
         if resp.columns_changed { for (j, i) in idx.iter().enumerate() { self.columns[*i].width = cols[j].width; } }
@@ -847,10 +886,10 @@ impl Panel {
         if resp.response.pressed { ev.push(PanelEvent::Focus); }
         if focused {
             if ui.key(Key::Right, Mods::NONE) && let Some(x) = rows.get(self.tree_state.cursor) { self.tree_open.insert(x.0.clone()); }
-            if ui.key(Key::Left, Mods::NONE) && let Some(x) = rows.get(self.tree_state.cursor) && !self.tree_open.remove(&x.0) { let p = util::parent_dir(&x.0); let _ = self.set_location(&p, None, true, false); }
+            if ui.key(Key::Left, Mods::NONE) && let Some(x) = rows.get(self.tree_state.cursor) && !self.tree_open.remove(&x.0) { ev.push(PanelEvent::GoTo(util::parent_dir(&x.0))); }
         }
         if (resp.cursor_moved || resp.clicked.is_some())
-            && let Some(x) = rows.get(self.tree_state.cursor) && x.0 != self.inner { let p = x.0.clone(); if let Err(e) = self.set_location(&p, None, true, false) { ev.push(PanelEvent::Error(e)); } }
+            && let Some(x) = rows.get(self.tree_state.cursor) && x.0 != self.inner { ev.push(PanelEvent::GoTo(x.0.clone())); }
         if resp.activated.is_some() { ev.push(PanelEvent::TreeEnter); }
         if let Some(r) = resp.right_clicked { let _ = r; ev.push(PanelEvent::Context(None)); }
     }

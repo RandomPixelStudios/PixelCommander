@@ -482,9 +482,15 @@ thread_local! { static CACHE: RefCell<Vec<(String, Option<std::time::SystemTime>
 pub fn get(path: &str) -> Result<Rc<ArchiveFs>, String> {
     let mt = std::fs::metadata(path).map_err(|e| e.to_string())?.modified().ok();
     if let Some(a) = CACHE.with(|c| c.borrow().iter().find(|x| x.0 == path && x.1 == mt).map(|x| x.2.clone())) { return Ok(a); }
-    let a = Rc::new(ArchiveFs::open(path)?);
-    CACHE.with(|c| { let mut c = c.borrow_mut(); c.retain(|x| x.0 != path); c.push((path.to_string(), mt, a.clone())); if c.len() > 8 { c.remove(0); } });
-    Ok(a)
+    Ok(put(ArchiveFs::open(path)?, mt))
+}
+/// Is it in the cache?
+pub fn is_cached(path: &str) -> bool { let mt = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()); CACHE.with(|c| c.borrow().iter().any(|x| x.0 == path && x.1 == mt)) }
+/// Keep an archive that was read in the background; `mt` is the date of the file before reading.
+pub fn put(a: ArchiveFs, mt: Option<std::time::SystemTime>) -> Rc<ArchiveFs> {
+    let (path, a) = (a.archive.clone(), Rc::new(a));
+    CACHE.with(|c| { let mut c = c.borrow_mut(); c.retain(|x| x.0 != path); c.push((path, mt, a.clone())); if c.len() > 8 { c.remove(0); } });
+    a
 }
 
 /// Strip a known archive extension ("a.tar.gz" → "a").

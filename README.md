@@ -51,7 +51,7 @@
 | **Compare** | Every difference side by side |
 | **Views** | Full, brief, thumbnails and folder tree, plus quick filter and tabs in both panels |
 | **Network** | SFTP and FTP built in, with SSH keys and ssh-agent |
-| **Viewer and editor** | F3 to view text, hex and images, F4 to edit |
+| **Viewer and editor** | F3 to view text and hex of any size and images (animations, full screen, slide show, photo details), F4 to edit |
 | **Checksums** | Create and verify MD5, SHA-1, SHA-256, SHA-512 and CRC32 |
 
 <picture>

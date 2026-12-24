@@ -69,5 +69,26 @@ pub fn shortcut(cmd: &str) -> String {
     COMMANDS.iter().find(|c| c.0 == cmd).map(|c| c.2.to_string()).unwrap_or_default()
 }
 
+/// The command for a key. Shortcuts of the user come before the default ones of other commands.
+pub fn for_key(key: pixelui::Shortcut) -> Option<&'static str> {
+    type Keys = (serde_json::Value, std::collections::HashMap<pixelui::Shortcut, &'static str>);
+    thread_local! { static KEYS: std::cell::RefCell<Option<Keys>> = const { std::cell::RefCell::new(None) }; }
+    KEYS.with(|k| {
+        let mut k = k.borrow_mut();
+        // the table is made again when the settings change
+        if k.as_ref().is_none_or(|k| crate::config::with(|c| *c.get("user_hotkeys") != k.0)) {
+            let user = crate::config::get("user_hotkeys");
+            let mut map = std::collections::HashMap::new();
+            for own in [true, false] {
+                for (cmd, _, _, _) in COMMANDS {
+                    if user.get(*cmd).is_some_and(|v| v.is_string()) == own && let Some(s) = pixelui::Shortcut::parse(&shortcut(cmd)) { map.entry(s).or_insert(*cmd); }
+                }
+            }
+            *k = Some((user, map));
+        }
+        k.as_ref().and_then(|k| k.1.get(&key).copied())
+    })
+}
+
 /// Menu text without the '&' accelerator marker.
 pub fn menu_title(t: &str) -> String { t.replace('&', "") }

@@ -126,6 +126,19 @@ pub fn register_results(paths: Vec<String>, base: &str, title: &str) -> String {
 pub fn is_url(loc: &str) -> bool { let l = loc.to_lowercase(); l.starts_with("ftp://") || l.starts_with("ftps://") || l.starts_with("sftp://") }
 
 /// Map a location string to (fs, inner path).
+/// The archive file in a path like /a/b.zip/c.
+pub fn archive_in(location: &str) -> Option<String> {
+    if location.starts_with("results://") || is_url(location) { return None; }
+    let mut p = util::normpath(&util::expand_user(location));
+    if Path::new(&p).is_dir() { return None; }
+    loop {
+        if Path::new(&p).is_file() { return Some(p); }
+        let up = util::parent_dir(&p);
+        if up == p || up.is_empty() || Path::new(&up).is_dir() && !Path::new(&up).is_file() { return None; }
+        p = up;
+    }
+}
+
 pub fn resolve(location: &str) -> Result<(Fs, String), String> {
     if let Some(id) = location.strip_prefix("results://") {
         let id: u32 = id.parse().map_err(|_| location.to_string())?;

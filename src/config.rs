@@ -8,6 +8,13 @@ fn exe_dir() -> Option<PathBuf> { std::env::current_exe().ok()?.parent().map(|p|
 
 pub fn portable() -> bool { cfg!(windows) && exe_dir().is_some_and(|d| d.join("portable").exists()) }
 
+/// Settings of a test: always below the temporary folder, one per test thread, never those of the user.
+#[cfg(test)]
+pub fn config_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("pc-test-{}-config", std::process::id())).join(format!("{:?}", std::thread::current().id())).join("pixelcommander")
+}
+
+#[cfg(not(test))]
 pub fn config_dir() -> PathBuf {
     if portable() { return exe_dir().unwrap().join("settings"); }
     if cfg!(windows) {
@@ -54,7 +61,8 @@ fn defaults() -> Map<String, Value> {
         "color_text": "", "color_bg": "", "color_cursor": "", "color_cursor_text": "", "confirm_exit": false,
         "check_updates_on_start": true, "confirm_drop": true, "dblclick_up": true, "space_moves_down": true,
         "use_internal_editor": true, "editor_wrap": false, "editor_line_numbers": true, "editor_tab_width": 4,
-        "editor_font_size": 0, "lister_wrap": true, "start_left": "", "start_right": "", "drive_letters": {},
+        "editor_font_size": 0, "lister_wrap": true, "lister_line_numbers": false, "lister_font_size": 0,
+        "image_strip": false, "image_info": false, "image_enlarge": false, "slideshow_seconds": 5, "start_left": "", "start_right": "", "drive_letters": {},
         "qs_mode_v2": false, "qs_show_dialog": true, "qs_match_begin": true, "qs_match_end": false, "qs_filter": false,
         "qs_kind": "both", "select_all_dirs": true, "select_group_dirs": false, "plusminus_main": true,
         "internal_image_viewer": true, "language": "", "net_history": [], "select_history": [],

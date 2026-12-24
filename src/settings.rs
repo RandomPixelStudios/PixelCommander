@@ -1,5 +1,5 @@
 //! Settings dialog (same tabs as the Python version) and the first-start setup wizard.
-use crate::{config, dialogs::{check, row}, i18n::{self, tr}, util};
+use crate::{config, dialogs::{check, list_keys, row}, i18n::{self, tr}, util};
 use pixelui::*;
 
 pub struct Settings { tab: usize, buttons: Vec<(String, String, String)>, btn_st: TableState, btn_cmd: String, btn_tip: String, hk_st: TableState, hk_edit: String,
@@ -13,7 +13,7 @@ impl Settings {
         let buttons = config::get("buttons").as_array().map(|a| a.iter().filter_map(|b| { let v = b.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1).and_then(|x| x.as_str()).unwrap_or("").to_string(), v.get(2).and_then(|x| x.as_str()).unwrap_or("").to_string())) }).collect()).unwrap_or_default();
         let colors = ["color_mark", "color_text", "color_bg", "color_cursor", "color_cursor_text"].map(config::s);
         let snapshot = serde_json::json!(["show_hidden"].iter().map(|k| config::get(k)).collect::<Vec<_>>());
-        Settings { tab, buttons, btn_st: TableState::default(), btn_cmd: String::new(), btn_tip: String::new(), hk_st: TableState::default(), hk_edit: String::new(),
+        Settings { tab, buttons, btn_st: TableState::default(), btn_cmd: String::new(), btn_tip: String::new(), hk_st: TableState::default(), hk_edit: crate::commands::shortcut(crate::commands::COMMANDS[0].0),
             drv_st: TableState::default(), drv_letter: String::new(), colors, snapshot }
     }
 
@@ -127,18 +127,21 @@ impl Settings {
                 let drives = util::drive_letters();
                 let (er, list) = ui.rect.cut_bottom(rh + 10.0);
                 let mut cols = [Column::new(tr("Letter"), 70.0), Column::new(tr("Mount point"), 300.0), Column::new(tr("Name"), 200.0)];
-                let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: false, grid: false, sort: None, keyboard: true };
+                let opts = TableOpts { header: true, row_height: rh, focused: list_keys(ui, &[Id::new("set-drv-l")]), show_cursor: true, alt_rows: false, grid: false, sort: None, keyboard: true };
                 let d = &drives;
                 let resp = ui.table(Id::new("set-drv"), list, &mut cols, drives.len(), &mut self.drv_st, &opts, &mut |ui, r, c, cr, sel| {
                     let t = ui.theme().clone(); let s = [&d[r].letter, &d[r].path, &d[r].label][c];
                     ui.text_in(cr.shrink2(4.0, 0.0), s, FontId::Sans, ui.font_size(), if sel { t.selection_text } else { t.text }, 0.0);
                 });
                 if (resp.cursor_moved || resp.clicked.is_some()) && let Some(x) = drives.get(self.drv_st.cursor) { self.drv_letter = x.letter.clone(); }
+                if let Some(r) = resp.clicked { self.drv_st.cursor = r; if let Some(d) = drives.get(r) { self.drv_letter = d.letter.clone(); } }
+                if resp.double_clicked.is_some() { ui.request_focus(Id::new("set-drv-l")); }
+                if resp.activated.is_some() { ui.submit(); }
                 ui.rect = er;
                 let r = row(ui, &tr("Letter"), 80.0);
                 let (ed, bt) = r.cut_left(60.0);
-                ui.text_edit(Id::new("set-drv-l"), ed, &mut self.drv_letter);
-                if ui.button(Rect::new(bt.x + 8.0, bt.y, 100.0, bt.h), &tr("Apply")).clicked
+                let enter = ui.text_edit(Id::new("set-drv-l"), ed, &mut self.drv_letter).submitted;
+                if (ui.button(Rect::new(bt.x + 8.0, bt.y, 100.0, bt.h), &tr("Apply")).clicked || enter)
                     && let Some(x) = drives.get(self.drv_st.cursor) {
                         let l = self.drv_letter.trim().to_lowercase();
                         if l.len() == 1 && l.chars().all(|c| c.is_ascii_lowercase()) {
@@ -169,7 +172,9 @@ impl Settings {
         let (form, list_area) = ui.rect.cut_bottom(rh * 3.0 + 30.0);
         let (side, list) = list_area.cut_right(150.0);
         let labels: Vec<String> = self.buttons.iter().map(|(c, _, t)| if c == "-" { tr("--- Separator ---") } else { if t.is_empty() { crate::commands::label(c).map(tr).unwrap_or_else(|| c.clone()) } else { tr(t) } }).collect();
-        let resp = ui.list_box(Id::new("set-btns"), list, &labels, &mut self.btn_st, true);
+        let keys = list_keys(ui, &[Id::new("set-btn-cmd"), Id::new("set-btn-tip")]);
+        let resp = ui.list_box(Id::new("set-btns"), list, &labels, &mut self.btn_st, keys);
+        if resp.activated.is_some() { ui.submit(); }
         if (resp.cursor_moved || resp.clicked.is_some()) && let Some(b) = self.buttons.get(self.btn_st.cursor) { self.btn_cmd = b.0.clone(); self.btn_tip = b.2.clone(); }
         let mut sr = side.shrink2(8.0, 0.0);
         let mut sb = |ui: &mut Ui, t: &str| { let (b, r) = sr.cut_top(rh + 6.0); sr = r.cut_top(4.0).1; ui.button(b, &tr(t)).clicked };
@@ -196,17 +201,22 @@ impl Settings {
         let (form, list) = ui.rect.cut_bottom(rh + 12.0);
         let cmds = crate::commands::COMMANDS;
         let mut cols = [Column::new(tr("Command"), 220.0), Column::new(tr("Description"), 300.0), Column::new(tr("Key"), 140.0)];
-        let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
+        let opts = TableOpts { header: true, row_height: rh, focused: list_keys(ui, &[Id::new("set-hk-key")]), show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
         let resp = ui.table(Id::new("set-hk"), list, &mut cols, cmds.len(), &mut self.hk_st, &opts, &mut |ui, r, c, cr, sel| {
             let t = ui.theme().clone(); let s = match c { 0 => cmds[r].0.to_string(), 1 => tr(cmds[r].1), _ => crate::commands::shortcut(cmds[r].0) };
             ui.text_in(cr.shrink2(4.0, 0.0), &s, FontId::Sans, ui.font_size(), if sel { t.selection_text } else { t.text }, 0.0);
         });
+        if let Some(r) = resp.clicked { self.hk_st.cursor = r; }
         if resp.cursor_moved || resp.clicked.is_some() { self.hk_edit = crate::commands::shortcut(cmds[self.hk_st.cursor].0); }
+        if resp.double_clicked.is_some() { ui.request_focus(Id::new("set-hk-key")); }
+        if resp.activated.is_some() { ui.submit(); }
         ui.rect = form;
         let r = row(ui, &tr("Key"), 80.0);
         let (ed, bt) = r.cut_left(200.0);
-        ui.text_edit_ex(Id::new("set-hk-key"), ed, &mut self.hk_edit, "Ctrl+Shift+X", false);
-        if ui.button(Rect::new(bt.x + 8.0, bt.y, 100.0, bt.h), &tr("Apply")).clicked {
+        let enter = ui.text_edit_ex(Id::new("set-hk-key"), ed, &mut self.hk_edit, "Ctrl+Shift+X", false).submitted;
+        // a name that is no key would be ignored
+        if !self.hk_edit.trim().is_empty() && Shortcut::parse(&self.hk_edit).is_none() { ui.stroke_rounded(ed, Color::rgb(220, 60, 60), 1.5, 3.0); }
+        if ui.button(Rect::new(bt.x + 8.0, bt.y, 100.0, bt.h), &tr("Apply")).clicked || enter {
             let cmd = cmds[self.hk_st.cursor].0;
             let mut m = config::get("user_hotkeys").as_object().cloned().unwrap_or_default();
             let def = cmds[self.hk_st.cursor].2;

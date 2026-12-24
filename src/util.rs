@@ -483,6 +483,14 @@ fn query_disk_free(path: &str) -> Option<(u64, u64)> {
 
 // ---------------------------------------------------------------- trash
 
+/// Tests move the file to a folder below the temporary one instead of the trash of the user.
+#[cfg(test)]
+pub fn move_to_trash(path: &str) -> Result<(), String> {
+    let d = std::env::temp_dir().join(format!("pc-test-{}-trash", std::process::id()));
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::rename(path, unique_name(&d.join(basename(path)).to_string_lossy())).map_err(|e| e.to_string())
+}
+#[cfg(not(test))]
 pub fn move_to_trash(path: &str) -> Result<(), String> { trash::delete(path).map_err(|e| e.to_string()) }
 
 // ---------------------------------------------------------------- launching
@@ -497,7 +505,20 @@ fn spawn_and_forget(mut c: Command) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Tests start no programs; what would have been started is noted here.
+#[cfg(test)]
+pub mod launched {
+    thread_local! { static LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    pub fn add(s: String) { LOG.with(|l| l.borrow_mut().push(s)); }
+    pub fn take() -> Vec<String> { LOG.with(|l| std::mem::take(&mut *l.borrow_mut())) }
+}
+#[cfg(test)]
+pub fn spawn_detached(args: &[String], _cwd: Option<&str>) -> Result<(), String> { if args.is_empty() { return Err("empty command".into()); } launched::add(args.join("|")); Ok(()) }
+#[cfg(test)]
+pub fn open_default(path: &str) -> bool { launched::add(format!("open|{path}")); true }
+
 /// Start a program detached from PixelCommander.
+#[cfg(not(test))]
 pub fn spawn_detached(args: &[String], cwd: Option<&str>) -> Result<(), String> {
     let (exe, rest) = args.split_first().ok_or("empty command")?;
     let mut c = Command::new(exe);
@@ -507,6 +528,7 @@ pub fn spawn_detached(args: &[String], cwd: Option<&str>) -> Result<(), String> 
     spawn_and_forget(c).map_err(|e| format!("{exe}: {e}"))
 }
 
+#[cfg(not(test))]
 pub fn open_default(path: &str) -> bool { open::that_detached(path).is_ok() }
 
 /// Split a Windows command: quotes keep words together, a backslash is an ordinary character. A program path with
@@ -644,7 +666,10 @@ pub fn open_terminal(cwd: &str, cmd: Option<&str>, hold: bool) -> bool {
     spawn_detached(&args, Some(cwd)).is_ok()
 }
 
+#[cfg(test)]
+pub fn run_shell(cmd: &str, _cwd: &str) -> Result<(), String> { launched::add(format!("sh|{cmd}")); Ok(()) }
 /// Run a shell command line without a window.
+#[cfg(not(test))]
 pub fn run_shell(cmd: &str, cwd: &str) -> Result<(), String> {
     #[cfg(windows)]
     let mut c = { use std::os::windows::process::CommandExt; let mut c = Command::new("cmd"); c.raw_arg(cmd_line("/C", cmd)); c };

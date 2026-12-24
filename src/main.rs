@@ -12,6 +12,8 @@ mod fileops;
 mod i18n;
 mod icon_data;
 mod icons;
+mod imageview;
+mod lister;
 mod panel;
 mod remote;
 mod settings;
@@ -21,6 +23,9 @@ mod vfs;
 mod windows;
 #[cfg(test)]
 mod tests;
+// the tests expect Linux programs and paths
+#[cfg(all(test, unix))]
+mod gui_tests;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();

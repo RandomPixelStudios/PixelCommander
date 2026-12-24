@@ -30,7 +30,8 @@ pub struct State { pub line: String, pub name: String, pub fpct: u32, pub tpct: 
 /// Reports progress of a [`Job::task`]: name of the file, bytes read since the last call. An error ("Cancelled") ends the task.
 pub type Step<'a> = &'a mut dyn FnMut(&str, u64) -> R;
 
-pub struct Job { pub title: String, pub started: Instant, state: Arc<Mutex<State>>, cancel: Arc<AtomicBool>, paused: Arc<AtomicBool>, tx: mpsc::Sender<Answer> }
+pub struct Job { /// Number of dialogs that were open already: the progress window lies above them, later ones lie above it.
+    pub below: usize, pub title: String, pub started: Instant, state: Arc<Mutex<State>>, cancel: Arc<AtomicBool>, paused: Arc<AtomicBool>, tx: mpsc::Sender<Answer> }
 
 impl Job {
     pub fn start(title: &str, op: Op, waker: Waker) -> Job { Self::spawn(title, waker, move |w| w.run(op).map(|_| String::new())) }
@@ -63,7 +64,7 @@ impl Job {
             w.state.lock().unwrap_or_else(|e| e.into_inner()).done = Some(res);
             w.waker.wake();
         });
-        Job { title: title.to_string(), started: Instant::now(), state, cancel, paused, tx }
+        Job { below: 0, title: title.to_string(), started: Instant::now(), state, cancel, paused, tx }
     }
     pub fn state(&self) -> State { self.state.lock().unwrap_or_else(|e| e.into_inner()).clone() }
     pub fn answer(&self, a: Answer) { self.state.lock().unwrap_or_else(|e| e.into_inner()).ask = None; let _ = self.tx.send(a); }

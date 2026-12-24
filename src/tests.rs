@@ -385,7 +385,7 @@ fn history_stays_when_the_folder_is_gone() {
     let mut p = crate::panel::Panel::new("hist-test");
     for d in ["a", "b", "c"] { p.set_location(&t.p(d), None, true, false).unwrap(); }
     fs::remove_dir(t.p("b")).unwrap();
-    assert!(p.go_back().is_err());
+    assert!(p.hist_jump(p.hist_pos - 1).is_err());
     assert_eq!((p.hist_pos, p.location()), (2, t.p("c")), "position moved although the folder did not change");
     p.hist_jump(0).unwrap();
     assert_eq!(p.location(), t.p("a"));
@@ -552,4 +552,17 @@ fn a_damaged_archive_keeps_the_existing_file() {
     assert!(!ok);
     assert_eq!(t.read("out/a.txt"), "old");
     no_leftovers(&t.p("out"));
+}
+
+/// Everything that belongs to the user (settings, trash, programs) is replaced in tests.
+#[test]
+fn tests_do_not_touch_the_desktop() {
+    let tmp = std::env::temp_dir();
+    assert!(crate::config::config_file().starts_with(&tmp), "{}", crate::config::config_file().display());
+    let t = Tmp::new("isolated");
+    t.write("x", "");
+    util::move_to_trash(&t.p("x")).unwrap();
+    assert!(!t.exists("x") && tmp.join(format!("pc-test-{}-trash/x", std::process::id())).exists());
+    assert!(util::open_default("/x") && util::run_shell("true", "/").is_ok());
+    assert_eq!(util::launched::take(), ["open|/x", "sh|true"]);
 }

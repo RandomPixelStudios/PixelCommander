@@ -326,10 +326,12 @@ impl Conn {
         }
         Ok(())
     }
+    pub fn alive(&mut self) -> bool { match self { Conn::Ftp(s) => s.noop().is_ok(), Conn::Sftp(s) => s.realpath(Path::new(".")).is_ok() } }
     pub fn quit(self) { if let Conn::Ftp(mut s) = self { let _ = s.quit(); } }
 }
 
-pub struct RemoteFs { pub spec: RemoteSpec, conn: RefCell<Option<Conn>> }
+pub struct RemoteFs { pub spec: RemoteSpec, conn: RefCell<Option<Conn>>, /// Folder read in the background, for the next `list`.
+    ready: RefCell<Option<(String, Vec<Entry>)>> }
 
 impl RemoteFs {
     pub fn with<R>(&self, f: impl FnOnce(&mut Conn) -> Result<R, String>) -> Result<R, String> {
@@ -341,7 +343,8 @@ impl RemoteFs {
         r
     }
     pub fn list(&self, inner: &str, show_hidden: bool) -> Result<Vec<Entry>, String> {
-        let mut v = self.with(|c| c.list(inner))?;
+        let ready = self.ready.borrow_mut().take().filter(|r| r.0 == inner);
+        let mut v = match ready { Some(r) => r.1, None => self.with(|c| c.list(inner))? };
         if !show_hidden { v.retain(|e| !e.name.starts_with('.')); }
         Ok(v)
     }
@@ -369,8 +372,19 @@ pub fn is_connected(spec: &RemoteSpec) -> bool { CONNS.with(|c| c.borrow().iter(
 /// Use a connection made in the background for the panels.
 pub fn register(spec: RemoteSpec, conn: Conn) {
     if is_connected(&spec) { conn.quit(); return; }
-    CONNS.with(|c| c.borrow_mut().push(Rc::new(RemoteFs { spec, conn: RefCell::new(Some(conn)) })));
+    CONNS.with(|c| c.borrow_mut().push(Rc::new(RemoteFs { spec, conn: RefCell::new(Some(conn)), ready: RefCell::new(None) })));
 }
+/// The open connection to a server, to be used in the background; `give` brings it back.
+pub fn take(spec: &RemoteSpec) -> Option<Conn> { CONNS.with(|c| c.borrow().iter().find(|x| x.spec.key() == spec.key()).and_then(|x| x.conn.borrow_mut().take())) }
+pub fn give(spec: &RemoteSpec, conn: Conn, inner: &str, entries: Vec<Entry>) {
+    let known = CONNS.with(|c| c.borrow().iter().find(|x| x.spec.key() == spec.key()).cloned());
+    let fs = known.unwrap_or_else(|| { let f = Rc::new(RemoteFs { spec: spec.clone(), conn: RefCell::new(None), ready: RefCell::new(None) }); CONNS.with(|c| c.borrow_mut().push(f.clone())); f });
+    *fs.conn.borrow_mut() = Some(conn);
+    *fs.ready.borrow_mut() = Some((inner.to_string(), entries));
+}
+pub fn put_back(spec: &RemoteSpec, conn: Conn) { if let Some(x) = CONNS.with(|c| c.borrow().iter().find(|x| x.spec.key() == spec.key()).cloned()) { *x.conn.borrow_mut() = Some(conn); } else { conn.quit(); } }
+/// The folder was already read in the background.
+pub fn is_ready(spec: &RemoteSpec, inner: &str) -> bool { CONNS.with(|c| c.borrow().iter().any(|x| x.spec.key() == spec.key() && x.ready.borrow().as_ref().is_some_and(|r| r.0 == inner))) }
 
 thread_local! { static CONNS: RefCell<Vec<Rc<RemoteFs>>> = const { RefCell::new(Vec::new()) }; }
 
@@ -402,7 +416,7 @@ pub fn resolve(location: &str) -> Result<(Rc<RemoteFs>, String), String> {
     let (spec, inner) = parse_url(location)?;
     let key = spec.key();
     if let Some(fs) = CONNS.with(|c| c.borrow().iter().find(|x| x.spec.key() == key).cloned()) { return Ok((fs, inner)); }
-    let fs = Rc::new(RemoteFs { spec, conn: RefCell::new(None) });
+    let fs = Rc::new(RemoteFs { spec, conn: RefCell::new(None), ready: RefCell::new(None) });
     fs.with(|_| Ok(()))?;
     CONNS.with(|c| c.borrow_mut().push(fs.clone()));
     Ok((fs, inner))

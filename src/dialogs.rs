@@ -16,7 +16,7 @@ pub enum Kind {
     Copy { mv: bool, what: String, target: String, mask: String, entries: Vec<Entry>, first: bool },
     Drop { paths: Vec<String>, dest: String },
     Link { src: String, dst: String, symlink: bool },
-    Attributes { entries: Vec<Entry>, bits: [bool; 12], recursive: bool, date: String, old_date: String },
+    Attributes { entries: Vec<Entry>, bits: [bool; 12], old_bits: [bool; 12], recursive: bool, date: String, old_date: String },
     Properties { entries: Vec<Entry>, local: bool, size: Option<(u64, usize, usize)>, rx: Option<std::sync::mpsc::Receiver<(u64, usize, usize)>> },
     OpenWith { paths: Vec<String>, apps: Vec<(String, String)>, st: TableState, custom: String },
     Pack { sources: Vec<String>, base: String, archive: String, fmt: usize, mv: bool, each: bool, level: usize, password: String },
@@ -63,7 +63,7 @@ impl Dialog {
         let mut bits = [false; 12];
         for (i, b) in bits.iter_mut().enumerate() { *b = m & (1 << (11 - i)) != 0; }
         let date = chrono::DateTime::from_timestamp(entries[0].mtime.unwrap_or(0), 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
-        Self::new(&tr("Change attributes"), 480.0, 380.0, Kind::Attributes { entries, bits, recursive: false, old_date: date.clone(), date })
+        Self::new(&tr("Change attributes"), 480.0, 380.0, Kind::Attributes { entries, bits, old_bits: bits, recursive: false, old_date: date.clone(), date })
     }
     pub fn properties(entries: Vec<Entry>, local: bool) -> Self {
         let rx = local.then(|| {
@@ -129,6 +129,12 @@ pub fn row(ui: &mut Ui, label: &str, lw: f32) -> Rect {
     w
 }
 pub fn check(ui: &mut Ui, v: &mut bool, text: &str) -> bool { let r = ui.take_top(ui.row_height() + 2.0); ui.checkbox(r, v, text) }
+/// Wrapped text with a scroll bar if it is longer than `r`.
+fn long_text(ui: &mut Ui, r: Rect, text: &str, c: Color) {
+    ui.scroll_area(Id::new(("long-text", text.len())), r, |ui| { let h = ui.label_wrapped(ui.rect, text, c); ui.take_top(h); });
+}
+/// Do the keys belong to the list of a dialog? Not while one of its text fields is used.
+pub fn list_keys(ui: &Ui, fields: &[Id]) -> bool { ui.focused_id().is_none_or(|f| !fields.contains(&f)) }
 fn buttons(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
     let r = ui.take_bottom(ui.row_height() + 10.0);
     let l: Vec<String> = labels.iter().map(|s| tr(s)).collect();
@@ -314,8 +320,13 @@ pub fn apps_for(path: &str) -> Vec<(String, String)> {
 impl PixelApp {
     pub fn draw_dialogs(&mut self, ui: &mut Ui) {
         self.draw_hotlist_menu(ui);
-        self.draw_jobs(ui);
+        // the progress window lies above the dialogs that were open before, below those that came later
+        // (a new name for an existing file is asked while the job waits for it)
+        let open = self.dialogs.len();
+        for j in &mut self.jobs { j.0.below = j.0.below.min(open); }
+        if self.jobs.last().is_some_and(|j| open <= j.0.below) && self.draw_jobs(ui) { return; }
         let Some(mut d) = self.dialogs.pop() else { return };
+        let place = self.dialogs.len();
         if let Kind::RunNow(cb) = &mut d.kind { if let Some(cb) = cb.take() { cb(self, ui); } return; }
         let (id, title, w, h) = (d.id, d.title.clone(), d.w, d.h);
         let mut after: Option<Cb> = None;
@@ -332,7 +343,8 @@ impl PixelApp {
             }
         }
         let keep = ui.modal(id, &title, w, h, |ui| self.dialog_body(ui, &mut d.kind, &mut after));
-        if keep { self.dialogs.push(d); }
+        // messages that came up meanwhile stay above it
+        if keep { self.dialogs.insert(place, d); }
         if let Some(cb) = after { cb(self, ui); }
     }
 
@@ -340,7 +352,7 @@ impl PixelApp {
         let items: Vec<(String, String)> = config::get("hotlist").as_array().map(|a| a.iter().filter_map(|x| { let v = x.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string())) }).collect()).unwrap_or_default();
         let mut go = None; let mut add = false; let mut cfg = false; let mut edit = false;
         ui.popup_menu(Id::new("hotlist-menu"), |m| {
-            for (i, (n, p)) in items.iter().enumerate() { let key = if i < 9 { format!("{}", i + 1) } else { String::new() }; if m.item(&n.to_string(), &key) { go = Some(p.clone()); } }
+            for (i, (n, p)) in items.iter().enumerate() { let key = if i < 9 { format!("{}", i + 1) } else { String::new() }; if m.item(&n.to_string(), &key) || (i < 9 && m.key(Key::Char((b'1' + i as u8) as char))) { go = Some(p.clone()); } }
             if !items.is_empty() { m.separator(); }
             if m.item(&tr("Add current folder"), "") { add = true; }
             if m.item(&tr("Configure hotlist…"), "") { cfg = true; }
@@ -359,11 +371,12 @@ impl PixelApp {
         if edit { let p = self.ap_mut(); p.path_edit = Some(p.location_text()); }
     }
 
-    fn draw_jobs(&mut self, ui: &mut Ui) {
-        let Some(idx) = self.jobs.len().checked_sub(1) else { return };
+    /// Progress window or question of the newest job. False if there is nothing to show (yet).
+    fn draw_jobs(&mut self, ui: &mut Ui) -> bool {
+        let Some(idx) = self.jobs.len().checked_sub(1) else { return false };
         let st = self.jobs[idx].0.state();
         // no flashing window for work that is done at once
-        if st.ask.is_none() && self.jobs[idx].0.started.elapsed().as_millis() < 200 { return; }
+        if st.ask.is_none() && self.jobs[idx].0.started.elapsed().as_millis() < 200 { return false; }
         let title = self.jobs[idx].0.title.clone();
         let paused = self.jobs[idx].0.is_paused();
         let mut answer = None; let mut cancel = false; let mut pause = false; let mut newname: Option<String> = None;
@@ -414,6 +427,7 @@ impl PixelApp {
                 if let Some(j) = app.jobs.last() { j.0.answer(if name.is_empty() { Answer::Skip } else { Answer::NewName(name) }); }
             }));
         }
+        true
     }
 
     /// Returns false when the dialog closes.
@@ -423,13 +437,13 @@ impl PixelApp {
             Kind::RunNow(_) => false,
             Kind::Message { text } => {
                 let r = ui.rect; let (_, body) = r.cut_bottom(ui.row_height() + 14.0);
-                ui.label_wrapped(body, text, fg);
+                long_text(ui, body, text, fg);
                 if ui.key(Key::Char('c'), Mods { ctrl: true, ..Mods::NONE }) { set_clipboard(text); }
                 buttons(ui, &["OK"]).is_none()
             }
             Kind::Confirm { text, warn, cb } => {
                 let r = ui.rect; let (_, body) = r.cut_bottom(ui.row_height() + 14.0);
-                ui.label_wrapped(body, text, if *warn { Color::rgb(200, 40, 40).mix(fg, 0.3) } else { fg });
+                long_text(ui, body, text, if *warn { Color::rgb(200, 40, 40).mix(fg, 0.3) } else { fg });
                 match buttons(ui, &["Yes", "No"]) { Some(0) => { *after = cb.take(); false } Some(_) => false, None => true }
             }
             Kind::Input { label, text, hist, cb, first } => {
@@ -505,7 +519,7 @@ impl PixelApp {
                     Some(_) => false, None => true,
                 }
             }
-            Kind::Attributes { entries, bits, recursive, date, old_date } => {
+            Kind::Attributes { entries, bits, old_bits, recursive, date, old_date } => {
                 let r = ui.take_top(ui.row_height()); ui.label(r, &crate::cmds::what(entries));
                 ui.take_top(6.0);
                 if cfg!(unix) {
@@ -528,14 +542,17 @@ impl PixelApp {
                     Some(0) => {
                         let m: u32 = bits.iter().enumerate().map(|(i, b)| if *b { 1 << (11 - i) } else { 0 }).sum();
                         // untouched: every file keeps its own date
-                        let mt = if date == old_date { None } else { chrono::NaiveDateTime::parse_from_str(date.trim(), "%Y-%m-%d %H:%M:%S").ok().and_then(|n| n.and_local_timezone(chrono::Local).single()).map(|t| t.timestamp()) };
+                        let mt = if date == old_date { None } else { chrono::NaiveDateTime::parse_from_str(date.trim(), "%Y-%m-%d %H:%M:%S").ok().and_then(|n| n.and_local_timezone(chrono::Local).earliest()).map(|t| t.timestamp()) };
+                        if mt.is_none() && date != old_date { self.dialogs.push(Dialog::message(&tr("Change attributes"), &trf!("Not a valid date (YYYY-MM-DD hh:mm:ss): %s", date))); return true; }
+                        // only what was changed here: other files may have had other attributes
+                        let changed: u32 = bits.iter().zip(old_bits.iter()).enumerate().map(|(i, (a, b))| if a != b { 1 << (11 - i) } else { 0 }).sum();
                         let mut errs = Vec::new();
                         let mut paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
                         if *recursive { let mut more = Vec::new(); for p in &paths { if std::path::Path::new(p).is_dir() { let mut st = vec![p.clone()]; while let Some(x) = st.pop() { if let Ok(rd) = std::fs::read_dir(&x) { for e in rd.flatten() { if e.file_type().is_ok_and(|t| t.is_symlink()) { continue; } let s = e.path().to_string_lossy().into_owned(); if e.file_type().is_ok_and(|t| t.is_dir()) { st.push(s.clone()); } more.push(s); } } } } } paths.extend(more); }
                         // contents first: a folder that becomes read-only or closed cannot be entered afterwards
                         for p in paths.iter().rev() {
-                            #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let is_dir = std::path::Path::new(p).is_dir(); let mm = if is_dir && !*recursive || !is_dir { m } else { m | ((m & 0o444) >> 2) }; if let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
-                            #[cfg(windows)] { if let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
+                            #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let (is_dir, old) = std::fs::metadata(p).map_or((false, m), |x| (x.is_dir(), x.permissions().mode() & 0o7777)); let mut mm = (old & !changed) | (m & changed); if is_dir && *recursive { mm |= (m & changed & 0o444) >> 2; } if mm != old && let Err(e) = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mm)) { errs.push(format!("{p}: {e}")); } }
+                            #[cfg(windows)] { if changed != 0 && let Ok(md) = std::fs::metadata(p) { let mut pm = md.permissions(); pm.set_readonly(m & 0o200 == 0); let _ = std::fs::set_permissions(p, pm); } }
                             if let Some(t) = mt && let Err(e) = util::set_mtime_secs(p, t) { errs.push(format!("{p}: {e}")); }
                         }
                         *after = Some(Box::new(move |app, _| { if !errs.is_empty() { app.error(&errs.join("\n")); } app.refresh_all(); }));
@@ -574,7 +591,8 @@ impl PixelApp {
             Kind::OpenWith { paths, apps, st, custom } => {
                 let (lr, rest) = ui.rect.cut_bottom(ui.row_height() * 2.0 + 30.0); ui.rect = rest;
                 let names: Vec<String> = apps.iter().map(|a| a.0.clone()).collect();
-                let resp = ui.list_box(Id::new("ow-list"), ui.rect, &names, st, true);
+                let keys = list_keys(ui, &[Id::new("ow-cmd")]);
+                let resp = ui.list_box(Id::new("ow-list"), ui.rect, &names, st, keys);
                 ui.rect = lr;
                 let r = ui.take_top(ui.row_height() + 6.0);
                 ui.text_edit_ex(Id::new("ow-cmd"), r, custom, &tr("or own command (e.g. gimp)"), false);
@@ -648,7 +666,7 @@ impl PixelApp {
                 let (b, rest) = ui.rect.cut_bottom(ui.row_height() + 14.0); ui.rect = rest;
                 ui.frame_sunken(ui.rect, false);
                 let inner = ui.rect.shrink(4.0);
-                ui.label_wrapped(inner, output, fg);
+                long_text(ui, inner, output, fg);
                 ui.rect = b;
                 match buttons(ui, &["Create", "Close"]) {
                     Some(0) => {
@@ -674,7 +692,7 @@ impl PixelApp {
                 check(ui, crc, &tr("Create CRC32 file for combining"));
                 match buttons(ui, &["OK", "Cancel"]) {
                     Some(0) => {
-                        let Some(n) = parse_size(size) else { return true };
+                        let Some(n) = parse_size(size) else { self.dialogs.push(Dialog::message(&tr("Split file"), &trf!("Not a valid size: %s", size))); return true; };
                         let (p, d, c) = (path.clone(), dest.clone(), *crc);
                         *after = Some(Box::new(move |app, _| {
                             let total = std::fs::metadata(&p).map_or(0, |m| m.len());
@@ -705,11 +723,13 @@ impl PixelApp {
                 let (bot, rest) = ui.rect.cut_bottom(ui.row_height() * 3.0 + 40.0); ui.rect = rest;
                 let (side, list) = ui.rect.cut_right(120.0);
                 let labels: Vec<String> = items.iter().map(|(n, p)| format!("{n}  —  {p}")).collect();
-                let resp = ui.list_box(Id::new("hot-list"), list, &labels, st, true);
+                let keys = list_keys(ui, &[Id::new("hot-name"), Id::new("hot-path")]);
+                let resp = ui.list_box(Id::new("hot-list"), list, &labels, st, keys);
+                if resp.activated.is_some() { ui.submit(); }
                 if (resp.cursor_moved || resp.clicked.is_some()) && let Some((n, p)) = items.get(st.cursor) { *name = n.clone(); *path = p.clone(); }
                 let mut sr = side.shrink2(6.0, 0.0);
                 let mut sb = |ui: &mut Ui, t: &str| { let (b, r) = sr.cut_top(ui.row_height() + 6.0); sr = r.cut_top(4.0).1; ui.button(b, &tr(t)).clicked };
-                if sb(ui, "Add") { items.push((name.clone(), path.clone())); st.cursor = items.len() - 1; }
+                if sb(ui, "Add") && !path.trim().is_empty() { if name.trim().is_empty() { *name = util::basename(path); } items.push((name.clone(), path.clone())); st.cursor = items.len() - 1; }
                 if sb(ui, "Remove") && st.cursor < items.len() { items.remove(st.cursor); }
                 if sb(ui, "Up") && st.cursor > 0 && st.cursor < items.len() { items.swap(st.cursor, st.cursor - 1); st.cursor -= 1; }
                 if sb(ui, "Down") && st.cursor + 1 < items.len() { items.swap(st.cursor, st.cursor + 1); st.cursor += 1; }
@@ -796,10 +816,12 @@ impl PixelApp {
                 let mut cols = [Column::new(tr("Key"), 170.0), Column::new(tr("Command"), 400.0)];
                 let opts = TableOpts { header: true, row_height: ui.row_height(), focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
                 let rr = &rows;
-                ui.table(Id::new("kbd"), ui.rect, &mut cols, rows.len(), st, &opts, &mut |ui, r, c, cr, sel| {
+                let resp = ui.table(Id::new("kbd"), ui.rect, &mut cols, rows.len(), st, &opts, &mut |ui, r, c, cr, sel| {
                     let t = ui.theme().clone(); let fs = ui.font_size();
                     ui.text_in(cr.shrink2(4.0, 0.0), if c == 0 { &rr[r].0 } else { &rr[r].1 }, if c == 0 { FontId::Bold } else { FontId::Sans }, fs, if sel { t.selection_text } else { t.text }, 0.0);
                 });
+                if let Some(r) = resp.clicked { st.cursor = r; }
+                if resp.activated.is_some() { ui.submit(); }
                 ui.rect = b;
                 buttons(ui, &["Close"]).is_none()
             }

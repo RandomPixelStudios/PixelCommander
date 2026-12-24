@@ -12,7 +12,8 @@ pub fn what(entries: &[Entry]) -> String {
 
 impl PixelApp {
     pub fn start_job(&mut self, title: &str, op: Op, done: impl FnMut(&mut PixelApp, bool, &str) + 'static) {
-        let job = Job::start(&tr(title), op, self.waker.clone());
+        let mut job = Job::start(&tr(title), op, self.waker.clone());
+        job.below = self.dialogs.len();
         self.jobs.push((job, Box::new(done)));
     }
     fn start_op(&mut self, title: &str, op: Op) { self.start_job(title, op, |app, _, _| app.refresh_all()); }
@@ -43,7 +44,7 @@ impl PixelApp {
     pub fn open_current(&mut self, ui: &mut Ui) {
         let a = self.active;
         let Some(e) = self.ap().current().cloned() else { return };
-        if e.is_up() { if let Err(err) = self.ap_mut().go_up() { self.error(&err); } return; }
+        if e.is_up() { self.go_up(a); return; }
         match self.ap().fs.clone() {
             Fs::Archive(_) | Fs::Remote(_) => {
                 if e.is_dir { let loc = self.ap().fs.display(&e.path); if let Err(err) = self.set_location_checked(a, &loc) { self.error(&err); } }
@@ -58,7 +59,8 @@ impl PixelApp {
 
     /// Longer work in the background with a progress window; `done` gets the result text.
     pub fn start_task(&mut self, title: &str, total: u64, f: impl FnOnce(crate::fileops::Step) -> Result<String, String> + Send + 'static, done: impl FnOnce(&mut PixelApp, &str) + 'static) {
-        let job = Job::task(&tr(title), self.waker.clone(), total, f);
+        let mut job = Job::task(&tr(title), self.waker.clone(), total, f);
+        job.below = self.dialogs.len();
         let mut done = Some(done);
         self.jobs.push((job, Box::new(move |app, ok, msg| if ok && let Some(d) = done.take() { d(app, msg) })));
     }
@@ -74,7 +76,7 @@ impl PixelApp {
     }
 
     pub fn open_file(&mut self, ui: &mut Ui, path: &str) {
-        if archive::is_archive_name(path) && archive::backend(path).is_some() && archive::get(path).is_ok() {
+        if archive::is_archive_name(path) && archive::backend(path).is_some() && (std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) || archive::get(path).is_ok()) {
             let a = self.active;
             if self.set_location_checked(a, path).is_ok() { return; }
         }
@@ -132,7 +134,13 @@ impl PixelApp {
         let Some(dest) = self.ap().local_dir() else { self.message(&tr("Drop"), &tr("Files cannot be dropped here.")); return };
         let paths: Vec<String> = paths.into_iter().filter(|x| util::parent_dir(x).trim_end_matches('/') != dest.trim_end_matches('/')).collect();
         if paths.is_empty() { return; }
-        self.dialogs.push(Dialog::drop_choice(paths, dest));
+        let mv = _ui.mods().shift;
+        self.drop_to(paths, dest, mv);
+    }
+    /// Copy or move dropped files into `dest`, after asking if that is switched on.
+    pub fn drop_to(&mut self, paths: Vec<String>, dest: String, mv: bool) {
+        if config::b("confirm_drop") { self.dialogs.push(Dialog::drop_choice(paths, dest)); return; }
+        self.start_op(if mv { "Move" } else { "Copy" }, Op::Copy { sources: paths, dest, new_name: None, mask: None, mv });
     }
 
     pub fn context_menu(&mut self, ui: &mut Ui) {
@@ -214,8 +222,19 @@ impl PixelApp {
             "cm_CopySamePanel" => self.cmd_copy(true, false),
             "cm_RenMov" => self.cmd_copy(false, true),
             "cm_RenameOnly" => {
+                if self.ap().mode == Mode::Tree && let Some(e) = self.ap().current().cloned() {
+                    self.dialogs.push(Dialog::input(&tr("Rename"), &tr("New name:"), &e.name.clone(), "", move |app, ui, n| if !n.is_empty() && n != e.name {
+                        let to = util::join(&util::parent_dir(&e.path), &n);
+                        app.rename_entry(ui, a, e, n);
+                        // the tree stood on the old name
+                        if std::path::Path::new(&to).is_dir() && let Err(e) = app.set_location_checked(a, &to) { app.error(&e); }
+                    }));
+                    return;
+                }
                 let p = self.ap_mut();
                 if !p.fs.writable() { return; }
+                // the field is drawn in the row, so that has to be visible
+                let r = p.table.cursor; p.select_row(r);
                 if let Some(e) = p.current().cloned().filter(|e| !e.is_up()) { p.renaming = Some((e.name.clone(), e.name)); }
             }
             "cm_MkDir" => self.cmd_mkdir(),
@@ -291,7 +310,7 @@ impl PixelApp {
                 let names: Vec<String> = { let m = p.marked_entries(); if m.is_empty() { p.entries.iter().filter(|e| e.is_dir && !e.is_up()).map(|e| e.name.clone()).collect() } else { m.into_iter().filter(|e| e.is_dir).map(|e| e.name).collect() } };
                 p.calc_dir_sizes(names);
             }
-            "cm_Exit" => { if self.on_close_check() { ui.quit(); } }
+            "cm_Exit" => { if self.on_close() { ui.quit(); } }
             // ---- marking
             "cm_SelectGroup" => self.dialogs.push(Dialog::select_group(true)),
             "cm_UnselectGroup" => self.dialogs.push(Dialog::select_group(false)),
@@ -314,7 +333,7 @@ impl PixelApp {
             // ---- commands
             "cm_SearchFor" => { let start = match &self.ap().fs { Fs::Results(r) => r.base.clone(), Fs::Archive(x) => util::parent_dir(&x.archive), _ => self.ap().cwd() }; self.win.open_search(&start); }
             "cm_SyncDirs" => { if !(self.need_local(0, "Synchronize folders") && self.need_local(1, "Synchronize folders")) { return; } let (l, r) = (self.sides[0].cur().location_text(), self.sides[1].cur().location_text()); self.win.open_sync(&l, &r); }
-            "cm_DirHotlist" => ui.open_popup_at_mouse(Id::new("hotlist-menu")),
+            "cm_DirHotlist" => { let (x, y) = self.menu_place(a, false); ui.open_popup(Id::new("hotlist-menu"), x, y); }
             "cm_ConfigHotlist" => self.dialogs.push(Dialog::hotlist()),
             "cm_SwapPanels" => { self.sides.swap(0, 1); self.sides[0].key = "left"; self.sides[1].key = "right"; self.active = 1 - self.active; }
             "cm_TargetEqualSource" => { let loc = self.ap().location(); let o = 1 - a; nav!(self.set_location_checked(o, &loc)); }
@@ -343,8 +362,8 @@ impl PixelApp {
             }
             "cm_QuickFilter" => { let p = self.ap_mut(); if p.qs.open && p.qs.filter { p.close_quick(true); } else { let t = if p.qs.open { p.qs.text.clone() } else { String::new() }; p.open_quick(&t, Some(true)); } }
             "cm_QuickSearch" => self.ap_mut().open_quick("", Some(false)),
-            "cm_LeftOpenDrives" | "cm_RightOpenDrives" => { let s = if cmd == "cm_LeftOpenDrives" { 0 } else { 1 }; self.active = s; ui.open_popup_at_mouse(Id::new(("drive-menu", s))); }
-            "cm_CmdLineHistory" => { self.cmd_focus = true; }
+            "cm_LeftOpenDrives" | "cm_RightOpenDrives" => { let s = if cmd == "cm_LeftOpenDrives" { 0 } else { 1 }; self.active = s; let r = self.sides[s].cur().list_rect; ui.open_popup(Id::new(("drive-menu", s)), r.x, r.y); }
+            "cm_CmdLineHistory" => self.cmd_history = true,
             "cm_AddPathToCmdline" => { let p = self.ap().location_text(); self.cmdline.push_str(&util::shell_quote(&p)); self.cmdline.push(' '); self.cmd_focus = true; }
             "cm_AddFilenameToCmdline" => { if let Some(e) = self.ap().current().filter(|e| !e.is_up()) { let n = util::shell_quote(&e.name); self.cmdline.push_str(&n); self.cmdline.push(' '); self.cmd_focus = true; } }
             "cm_AddPathAndNameToCmdline" => { if let Some(e) = self.ap().current().filter(|e| !e.is_up()) { let n = util::shell_quote(&e.path); self.cmdline.push_str(&n); self.cmdline.push(' '); self.cmd_focus = true; } }
@@ -375,7 +394,7 @@ impl PixelApp {
                     let p = app.ap_mut(); p.user_filter = if m.trim().is_empty() || util::Mask::new(&m).is_all() { UserFilter::All } else { UserFilter::Mask(m) }; p.apply();
                 }));
             }
-            "cm_RereadSource" | "cm_RereadF2" => { self.drives = util::drive_letters(); self.ap_mut().refresh(); }
+            "cm_RereadSource" | "cm_RereadF2" => { self.drives_now = true; self.ap_mut().refresh(); }
             "cm_ConfigShowHidden" => { config::set("show_hidden", !config::b("show_hidden")); config::save(); for s in 0..2 { for p in self.sides[s].tabs.iter_mut() { p.refresh(); } } }
             "cm_OpenNewTab" => { let l = self.ap().location(); nav!(self.add_tab(a, &l, true)); }
             "cm_OpenDirInNewTab" | "cm_OpenDirInNewTabOther" => {
@@ -399,6 +418,12 @@ impl PixelApp {
             "cm_About" => self.dialogs.push(Dialog::about()),
             "cm_SwitchPanel" => self.active = 1 - self.active,
             "cm_FocusCmdLine" => self.cmd_focus = true,
+            // own buttons: any program, %s is the file under the cursor
+            _ if !cmd.starts_with("cm_") && !cmd.starts_with("pc_") => {
+                let file = self.ap().current().filter(|e| !e.is_up() && self.ap().fs.is_local()).map(|e| e.path.clone());
+                let file = if cmd.contains("%s") { file } else { None };
+                if !util::run_command_template(cmd, file.as_deref(), Some(&self.ap().cwd())) { self.error(&trf!("Cannot start program:\n%s", cmd)); }
+            }
             _ => {}
         }
         ui.repaint();
@@ -459,7 +484,7 @@ impl PixelApp {
             return;
         }
         let Some(d) = p.local_dir() else { let a = self.active; self.need_local(a, "Create folder"); return };
-        let def = p.current().filter(|e| !e.is_up()).map(|e| if e.is_dir { e.name.clone() } else { util::split_ext(&e.name, false).0.to_string() }).unwrap_or_default();
+        let def = p.current().filter(|e| !e.is_up() && p.mode != Mode::Tree).map(|e| if e.is_dir { e.name.clone() } else { util::split_ext(&e.name, false).0.to_string() }).unwrap_or_default();
         self.dialogs.push(Dialog::input(&tr("New folder"), &tr("New folder (several levels allowed, e.g. a/b/c):"), &def, "", move |app, _ui, name| {
             let name = name.trim().to_string();
             if name.is_empty() { return; }

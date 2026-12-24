@@ -88,8 +88,9 @@ pub fn set_dark(dark: bool) { DARK.with(|d| d.set(dark)); }
 pub fn tool(cmd: &str, size: u32) -> Option<Image> { line(tool_name(cmd)?, size) }
 
 /// Line icon by its file name in icons/tool.
-pub fn line(n: &str, size: u32) -> Option<Image> {
-    let dark = DARK.with(|d| d.get());
+pub fn line(n: &str, size: u32) -> Option<Image> { line_on(n, size, DARK.with(|d| d.get())) }
+/// The same for a given background, whatever the theme is.
+pub fn line_on(n: &str, size: u32, dark: bool) -> Option<Image> {
     let key = format!("tool:{dark}:{n}");
     if let Some(v) = CACHE.with(|c| c.borrow().get(&size).and_then(|m| m.get(&key)).cloned()) { return v; }
     let (text, accent) = if dark { ("#CFCFD2", "#FFCF5C") } else { ("#45454A", "#C98500") };
@@ -137,7 +138,7 @@ fn decode_app_icon() -> Option<(u32, u32, Vec<u8>)> {
     Some((img.width(), img.height(), img.into_raw()))
 }
 
-pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico", "tif", "tiff", "xpm", "pbm", "pgm", "ppm"];
+pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico", "tif", "tiff", "pbm", "pgm", "ppm", "pnm", "tga"];
 
 pub fn is_image(name: &str) -> bool { IMAGE_EXT.contains(&crate::util::split_ext(name, false).1.to_lowercase().as_str()) }
 
@@ -211,6 +212,90 @@ pub fn preview(path: &str, mtime: Option<i64>, ui: &mut pixelui::Ui) -> Option<O
 /// The whole picture, turned the way the camera was held.
 pub fn open_rgba(path: &str) -> Option<image::RgbaImage> { let (w, h, p) = decode(path, None).ok()?; image::RgbaImage::from_raw(w, h, p) }
 
+/// A picture of an animation and how long it is shown (milliseconds).
+pub type Frame = (image::RgbaImage, u32);
+
+/// May parts of it be transparent?
+pub fn has_alpha(path: &str) -> bool { let l = path.to_lowercase(); [".png", ".gif", ".webp", ".svg", ".ico", ".tga", ".tif", ".tiff"].iter().any(|e| l.ends_with(e)) }
+
+/// The whole picture (all frames of an animation) and the details a camera wrote into it.
+pub fn frames(path: &str) -> Result<(Vec<Frame>, Vec<(&'static str, String)>), String> {
+    if let Some(f) = animation(path) { return Ok((f, vec![])); }
+    let info = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_decoder().ok())
+        .and_then(|mut d| image::ImageDecoder::exif_metadata(&mut d).ok().flatten()).map(|x| exif(&x)).unwrap_or_default();
+    let (w, h, p) = decode(path, None)?;
+    Ok((vec![(image::RgbaImage::from_raw(w, h, p).ok_or("image")?, 0)], info))
+}
+
+/// All frames of a GIF, WebP or PNG with more than one; as many as fit into 400 MB.
+fn animation(path: &str) -> Option<Vec<Frame>> {
+    use image::{codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder}, AnimationDecoder, ImageFormat};
+    let r = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let fmt = r.format()?;
+    let mut lim = image::Limits::default(); lim.max_alloc = Some(400 << 20);
+    let r = r.into_inner();
+    let frames = match fmt {
+        ImageFormat::Gif => { let mut d = GifDecoder::new(r).ok()?; image::ImageDecoder::set_limits(&mut d, lim).ok()?; d.into_frames() }
+        ImageFormat::WebP => { let d = WebPDecoder::new(r).ok()?; if !d.has_animation() { return None; } d.into_frames() }
+        ImageFormat::Png => { let d = PngDecoder::with_limits(r, lim).ok()?; if !d.is_apng().ok()? { return None; } d.apng().ok()?.into_frames() }
+        _ => return None,
+    };
+    let (mut out, mut room) = (Vec::new(), 400usize << 20);
+    for f in frames {
+        let Ok(f) = f else { break };
+        let (n, d) = f.delay().numer_denom_ms();
+        let ms = n / d.max(1);
+        let img = f.into_buffer();
+        let size = img.as_raw().len();
+        if size > room { break; }
+        room -= size;
+        // browsers do the same: 0 and 10 ms mean "not set"
+        out.push((img, if ms <= 10 { 100 } else { ms }));
+    }
+    if out.len() > 1 { Some(out) } else { None }
+}
+
+/// The details of a photo that are worth showing.
+fn exif(d: &[u8]) -> Vec<(&'static str, String)> {
+    let d = d.strip_prefix(b"Exif\0\0").unwrap_or(d);
+    let le = d.starts_with(b"II");
+    let num = |at: usize, n: usize| -> Option<u32> { let b = d.get(at..at.checked_add(n)?)?; Some(b.iter().enumerate().fold(0u32, |v, (i, b)| v | (*b as u32) << (8 * if le { i } else { n - 1 - i }))) };
+    // tag -> type, count, place of the value
+    let dir = |at: usize| -> HashMap<u32, (u32, usize, usize)> {
+        let n = num(at, 2).unwrap_or(0) as usize;
+        (0..n.min(500)).filter_map(|i| {
+            let e = at + 2 + i * 12;
+            let (tag, ty, count) = (num(e, 2)?, num(e + 2, 2)?, num(e + 4, 4)? as usize);
+            let size = match ty { 1 | 2 | 6 | 7 => 1, 3 | 8 => 2, 5 | 10 | 12 => 8, _ => 4 };
+            Some((tag, (ty, count, if count.checked_mul(size)? > 4 { num(e + 8, 4)? as usize } else { e + 8 })))
+        }).collect()
+    };
+    type Dir = HashMap<u32, (u32, usize, usize)>;
+    let text = |m: &Dir, t: u32| m.get(&t).and_then(|v| d.get(v.2..v.2.checked_add(v.1)?)).map(|b| String::from_utf8_lossy(b).trim_end_matches('\0').trim().to_string()).filter(|s| !s.is_empty());
+    let int = |m: &Dir, t: u32| m.get(&t).and_then(|v| num(v.2, if v.0 == 3 { 2 } else { 4 }));
+    let ratio = |m: &Dir, t: u32, i: usize| m.get(&t).and_then(|v| { let (a, b) = (num(v.2 + i * 8, 4)?, num(v.2 + i * 8 + 4, 4)?); (b != 0).then(|| a as f64 / b as f64) });
+    let round = |v: f64| { let s = format!("{v:.1}"); s.strip_suffix(".0").map(|x| x.to_string()).unwrap_or(s) };
+    let Some(first) = num(4, 4).filter(|_| le || d.starts_with(b"MM")) else { return vec![] };
+    let main = dir(first as usize);
+    let photo = int(&main, 0x8769).map(|p| dir(p as usize)).unwrap_or_default();
+    let gps = int(&main, 0x8825).map(|p| dir(p as usize)).unwrap_or_default();
+    let mut out = Vec::new();
+    let (make, model) = (text(&main, 0x010F).unwrap_or_default(), text(&main, 0x0110).unwrap_or_default());
+    let camera = if model.starts_with(&make) { model } else { format!("{make} {model}") };
+    if !camera.trim().is_empty() { out.push(("Camera", camera.trim().to_string())); }
+    if let Some(l) = text(&photo, 0xA434) { out.push(("Lens", l)); }
+    if let Some(t) = text(&photo, 0x9003).or_else(|| text(&main, 0x0132)) { out.push(("Taken", t.replacen(':', "-", 2))); }
+    let mut e = Vec::new();
+    if let Some(t) = ratio(&photo, 0x829A, 0).filter(|t| *t > 0.0) { e.push(if t < 0.5 { format!("1/{:.0} s", 1.0 / t) } else { format!("{} s", round(t)) }); }
+    if let Some(f) = ratio(&photo, 0x829D, 0) { e.push(format!("f/{}", round(f))); }
+    if let Some(i) = int(&photo, 0x8827) { e.push(format!("ISO {i}")); }
+    if let Some(f) = ratio(&photo, 0x920A, 0) { e.push(format!("{} mm", round(f))); }
+    if !e.is_empty() { out.push(("Exposure", e.join("  "))); }
+    let deg = |t: u32, r: u32, neg: &str| Some((ratio(&gps, t, 0)? + ratio(&gps, t, 1)? / 60.0 + ratio(&gps, t, 2)? / 3600.0) * if text(&gps, r).as_deref() == Some(neg) { -1.0 } else { 1.0 });
+    if let (Some(a), Some(b)) = (deg(2, 1, "S"), deg(4, 3, "W")) { out.push(("Position", format!("{a:.5}, {b:.5}"))); }
+    out
+}
+
 fn decode(path: &str, max: Option<u32>) -> Result<Pixels, String> {
     if path.to_lowercase().ends_with(".svg") {
         let data = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -242,4 +327,37 @@ fn decode(path: &str, max: Option<u32>) -> Result<Pixels, String> {
     img.apply_orientation(turn);
     let rgba = img.into_rgba8();
     Ok((rgba.width(), rgba.height(), rgba.into_raw()))
+}
+
+#[cfg(test)]
+mod exif_tests {
+    use super::*;
+    /// A block as cameras write it, in both byte orders.
+    fn block(le: bool) -> Vec<u8> {
+        let n2 = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let n4 = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let mut d: Vec<u8> = if le { b"II*\0".to_vec() } else { b"MM\0*".to_vec() };
+        d.extend(n4(8));
+        // entry: tag, type, count, value or place
+        let dir = |d: &mut Vec<u8>, e: &[(u16, u16, u32, u32)]| { d.extend(n2(e.len() as u16)); for (t, ty, c, v) in e { d.extend(n2(*t)); d.extend(n2(*ty)); d.extend(n4(*c)); if *ty == 3 { d.extend(n2(*v as u16)); d.extend([0, 0]); } else if *ty == 2 && *c <= 4 { d.extend((*v as u8 as char).to_string().bytes()); d.extend([0, 0, 0]); } else { d.extend(n4(*v)); } } d.extend(n4(0)); };
+        dir(&mut d, &[(0x010F, 2, 6, 200), (0x0110, 2, 9, 206), (0x8769, 4, 1, 80), (0x8825, 4, 1, 140)]);
+        d.resize(80, 0); dir(&mut d, &[(0x829A, 5, 1, 220), (0x829D, 5, 1, 228), (0x8827, 3, 1, 400), (0x9003, 2, 20, 236)]);
+        d.resize(140, 0); dir(&mut d, &[(1, 2, 2, b'S' as u32), (2, 5, 3, 260), (3, 2, 2, b'E' as u32), (4, 5, 3, 260)]);
+        d.resize(200, 0); d.extend(b"Canon\0Canon R5\0"); d.resize(220, 0);
+        for v in [1, 250, 28, 10] { d.extend(n4(v)); }
+        d.extend(b"2024:05:06 07:08:09\0"); d.resize(260, 0);
+        for v in [48, 1, 30, 1, 0, 1] { d.extend(n4(v)); }
+        d
+    }
+    #[test]
+    fn photo_details() {
+        for le in [true, false] {
+            let want = [("Camera", "Canon R5"), ("Taken", "2024-05-06 07:08:09"), ("Exposure", "1/250 s  f/2.8  ISO 400"), ("Position", "-48.50000, 48.50000")];
+            let d = block(le);
+            let got = exif(&d);
+            assert_eq!(got.iter().map(|x| (x.0, x.1.as_str())).collect::<Vec<_>>(), want, "{le}");
+            // damaged data must not crash
+            for n in 0..d.len() { exif(&d[..n]); let mut x = d.clone(); x[n] = 255; exif(&x); }
+        }
+    }
 }
