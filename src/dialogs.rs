@@ -26,7 +26,9 @@ pub enum Kind {
     SelectGroup { select: bool, mask: String, first: bool },
     Hotlist { items: Vec<(String, String)>, st: TableState, name: String, path: String },
     /// `edit`: number of the button that is changed, otherwise a new one is put at `at`.
-    Button { edit: Option<usize>, at: usize, cmd: String, icon: String, tip: String, files: Option<(bool, FileDialog)> },
+    Button { edit: Option<usize>, at: usize, cmd: String, icon: String, tip: String, files: Option<FileDialog> },
+    /// Icon for a button: name and value of all, the drawings of PixelCommander first. The installed ones come from a thread.
+    Icon { all: Vec<(String, String)>, rx: Option<std::sync::mpsc::Receiver<Vec<(String, String)>>>, cur: String, search: String, file: Option<FileDialog>, cb: Option<CbS> },
     Network { proto: usize, host: String, port: String, user: String, password: String, path: String, st: TableState, trust: Option<String>, wait: Option<Connecting> },
     Settings(Box<crate::settings::Settings>),
     Wizard(Box<crate::settings::Wizard>),
@@ -107,6 +109,12 @@ impl Dialog {
     pub fn button(edit: Option<usize>, at: usize, b: crate::buttonbar::Button) -> Self {
         Self::new(&tr(if edit.is_some() { "Change button" } else { "New button" }), 640.0, 230.0, Kind::Button { edit, at, cmd: b.0, icon: b.1, tip: b.2, files: None })
     }
+    pub fn icon(cur: &str, cb: impl FnOnce(&mut PixelApp, &mut Ui, String) + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let home = util::home_str();
+        std::thread::spawn(move || { let _ = tx.send(crate::buttonbar::installed_icons(std::path::Path::new(&home))); });
+        Self::new(&tr("Choose icon"), 720.0, 520.0, Kind::Icon { all: crate::buttonbar::own_icons(), rx: Some(rx), cur: cur.to_string(), search: String::new(), file: None, cb: Some(Box::new(cb)) })
+    }
     pub fn network() -> Self {
         Self::new(&tr("Network connection"), 560.0, 420.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None, wait: None })
     }
@@ -132,6 +140,18 @@ pub fn row(ui: &mut Ui, label: &str, lw: f32) -> Rect {
     let (l, w) = r.cut_left(lw);
     if !label.is_empty() { ui.label(l, label); }
     w
+}
+/// Preview, path and "Choose…" for the icon of a button; true if the icon dialog is wanted.
+pub fn icon_row(ui: &mut Ui, id: &'static str, cmd: &str, icon: &mut String) -> bool {
+    let r = row(ui, &tr("Icon:"), 120.0);
+    let label = tr("Choose…");
+    let (pick, r) = { let w = ui.button_width(&label) + 6.0; r.cut_right(w) };
+    let (pic, r) = r.cut_left(34.0);
+    let img = crate::buttonbar::icon_of(cmd, icon, 40, ui);
+    let clicked = ui.tool_button(Rect::new(pic.x, pic.y, 30.0, pic.h), img.as_ref(), "", false, "").clicked;
+    path_keys(ui, Id::new(id), icon);
+    ui.text_edit_ex(Id::new(id), r, icon, &tr("empty = automatic"), false);
+    ui.button(Rect::new(pick.x + 6.0, pick.y, pick.w - 6.0, pick.h), &label).clicked || clicked
 }
 pub fn check(ui: &mut Ui, v: &mut bool, text: &str) -> bool { let r = ui.take_top(ui.row_height() + 2.0); ui.checkbox(r, v, text) }
 /// Wrapped text with a scroll bar if it is longer than `r`.
@@ -368,7 +388,7 @@ impl PixelApp {
             let field = match &d.kind {
                 Kind::Pack { archive, .. } => Some(("pack-target", archive, false)), Kind::Unpack { dest, .. } => Some(("unpack-dest", dest, false)),
                 Kind::Link { dst, .. } => Some(("link-dst", dst, false)), Kind::Split { size, .. } => Some(("split-size", size, true)),
-                Kind::Network { host, .. } => Some(("net-host", host, true)), Kind::Button { cmd, .. } => Some(("btn-cmd", cmd, true)), _ => None,
+                Kind::Network { host, .. } => Some(("net-host", host, true)), Kind::Button { cmd, .. } => Some(("btn-cmd", cmd, true)), Kind::Icon { search, .. } => Some(("icon-search", search, true)), _ => None,
             };
             if let Some((id, text, all)) = field {
                 let (id, n) = (Id::new(id), text.chars().count());
@@ -781,13 +801,11 @@ impl PixelApp {
                 }
             }
             Kind::Button { edit, at, cmd, icon, tip, files } => {
-                if let Some((for_icon, f)) = files {
+                if let Some(f) = files {
                     if let Some(r) = f.show(ui) {
-                        if let Some(p) = r.map(|p| p.to_string_lossy().into_owned()) {
-                            if *for_icon { *icon = p; } else {
-                                let b = crate::buttonbar::button_for(&p);
-                                *cmd = b.0; *icon = b.1; if tip.is_empty() { *tip = b.2; }
-                            }
+                        if let Some(p) = r {
+                            let b = crate::buttonbar::button_for(&p.to_string_lossy());
+                            *cmd = b.0; *icon = b.1; if tip.is_empty() { *tip = b.2; }
                         }
                         *files = None;
                     }
@@ -803,22 +821,10 @@ impl PixelApp {
                 path_keys(ui, id, cmd);
                 ui.combo_edit(id, r, cmd, &cmds);
                 let inset = |r: Rect| Rect::new(r.x + 6.0, r.y, r.w - 6.0, r.h);
-                if ui.button(inset(pr), &tr("File…")).clicked { *files = Some((false, FileDialog::open(&tr("Program or file")).dir(&start))); }
-                if ui.button(inset(fo), &tr("Folder…")).clicked { *files = Some((false, FileDialog::folder(&tr("Folder")).dir(&start))); }
-                let r = row(ui, &tr("Icon:"), 120.0);
-                let (r, pick) = { let w = bw(ui, "File…"); let c = r.cut_right(w); (c.1, c.0) };
-                let (pic, r) = r.cut_left(34.0);
-                let img = if icon.is_empty() { None } else { crate::icons::from_file(icon, 40) }.or_else(|| if cmd.trim().is_empty() { None } else { crate::buttonbar::auto_icon(cmd, 40, ui) });
-                if let Some(i) = img { ui.image(Rect::new(pic.x + 2.0, pic.y + (pic.h - 24.0) / 2.0, 24.0, 24.0), &i); }
-                path_keys(ui, Id::new("btn-icon"), icon);
-                ui.text_edit_ex(Id::new("btn-icon"), r, icon, &tr("empty = automatic"), false);
-                if ui.button(inset(pick), &tr("File…")).clicked {
-                    let dir = if icon.is_empty() { start } else { util::parent_dir(icon) };
-                    let pats: Vec<String> = crate::icons::IMAGE_EXT.iter().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_uppercase())]).collect();
-                    let mut f = FileDialog::open(&tr("Icon")).dir(dir);
-                    // set directly: the list of all patterns would not fit into the dialog
-                    f.filters = vec![(tr("Images"), pats)];
-                    *files = Some((true, f));
+                if ui.button(inset(pr), &tr("File…")).clicked { *files = Some(FileDialog::open(&tr("Program or file")).dir(&start)); }
+                if ui.button(inset(fo), &tr("Folder…")).clicked { *files = Some(FileDialog::folder(&tr("Folder")).dir(&start)); }
+                if icon_row(ui, "btn-icon", cmd, icon) {
+                    self.dialogs.push(Dialog::icon(icon, |app, _, i| if let Some(Kind::Button { icon, .. }) = app.dialogs.last_mut().map(|d| &mut d.kind) { *icon = i; }));
                 }
                 let r = row(ui, &tr("Tooltip:"), 120.0); ui.text_edit(Id::new("btn-tip"), r, tip);
                 match buttons(ui, &["OK", "Cancel"]) {
@@ -832,6 +838,59 @@ impl PixelApp {
                     }
                     Some(_) => false, None => true,
                 }
+            }
+            Kind::Icon { all, rx, cur, search, file, cb } => {
+                let mut chosen = None;
+                if let Some(f) = file {
+                    match f.show(ui) { None => return true, Some(None) => { *file = None; return true; } Some(Some(p)) => chosen = Some(p.to_string_lossy().into_owned()) }
+                } else {
+                    match rx.as_ref().map(|r| r.try_recv()) {
+                        Some(Ok(more)) => { all.extend(more); *rx = None; }
+                        Some(Err(std::sync::mpsc::TryRecvError::Empty)) => ui.repaint_after(std::time::Duration::from_millis(50)),
+                        _ => *rx = None,
+                    }
+                    let r = row(ui, &tr("Search:"), 90.0);
+                    ui.text_edit(Id::new("icon-search"), r, search);
+                    let b = buttons(ui, &["Image file…", "Automatic", "Cancel"]);
+                    let want = search.trim().to_lowercase();
+                    let shown: Vec<&(String, String)> = all.iter().filter(|i| i.0.to_lowercase().contains(&want)).collect();
+                    let area = ui.rect; ui.take_top(area.h);
+                    let (cw, ch) = (100.0, 78.0);
+                    let cols = (((area.w - 14.0) / cw) as usize).max(1);
+                    let t = ui.theme().clone();
+                    ui.scroll_area(Id::new("icon-list"), Rect::new(area.x, area.y, area.w, area.h - 6.0), |ui| {
+                        let view = ui.clip_rect();
+                        for line in shown.chunks(cols) {
+                            let l = ui.take_top(ch);
+                            if l.bottom() < view.y || l.y > view.bottom() { continue; }
+                            for (k, (name, icon)) in line.iter().map(|x| (&x.0, &x.1)).enumerate() {
+                                let c = Rect::new(l.x + k as f32 * cw, l.y, cw - 4.0, ch - 4.0);
+                                let resp = ui.interact(c, Id::new(("icon", icon.as_str())));
+                                if icon == cur { ui.fill_rounded(c, t.mid, t.radius); } else if resp.hovered { ui.fill_rounded(c, t.mid.with_alpha(130), t.radius); }
+                                let img = if icon.starts_with("tool:") { crate::buttonbar::chosen_icon(icon, 64) } else { crate::icons::thumb(icon, None, ui).flatten() };
+                                if let Some(i) = img { ui.image(Rect::new(c.x + (c.w - 36.0) / 2.0, c.y + 8.0, 36.0, 36.0), &i); }
+                                ui.text_in(Rect::new(c.x + 3.0, c.y + 50.0, c.w - 6.0, 20.0), &elide(FontId::Sans, t.font_size - 1.0, name, c.w - 6.0), FontId::Sans, t.font_size - 1.0, t.text, 0.5);
+                                ui.tooltip(&resp, Id::new(("icon-tip", icon.as_str())), name);
+                                if resp.clicked { chosen = Some(icon.clone()); }
+                            }
+                        }
+                    });
+                    match b {
+                        Some(0) => {
+                            let dir = if util::is_abs(cur) { util::parent_dir(cur) } else { self.ap().cwd() };
+                            let pats: Vec<String> = crate::icons::IMAGE_EXT.iter().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_uppercase())]).collect();
+                            let mut f = FileDialog::open(&tr("Choose icon")).dir(dir);
+                            f.filters = vec![(tr("Images"), pats)];
+                            *file = Some(f);
+                        }
+                        Some(1) => chosen = Some(String::new()),
+                        Some(_) => return false,
+                        None => {}
+                    }
+                }
+                let Some(i) = chosen else { return true };
+                if let Some(cb) = cb.take() { *after = Some(Box::new(move |app, ui| cb(app, ui, i))); }
+                false
             }
             Kind::Network { proto, host, port, user, password, path, st, trust, wait } => {
                 if let Some(c) = wait {
@@ -896,6 +955,9 @@ impl PixelApp {
             }
             Kind::Settings(s) => {
                 let r = s.draw(ui);
+                if let Some(i) = s.want_icon.take() {
+                    self.dialogs.push(Dialog::icon(&i, |app, _, i| if let Some(Kind::Settings(s)) = app.dialogs.last_mut().map(|d| &mut d.kind) { s.set_icon(i); }));
+                }
                 if r == Some(true) { self.theme_applied.clear(); crate::i18n::set_language(&config::s("language")); for side in 0..2 { for p in self.sides[side].tabs.iter_mut() { p.apply(); } } self.refresh_all(); }
                 r.is_none()
             }

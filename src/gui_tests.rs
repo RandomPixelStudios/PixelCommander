@@ -961,3 +961,43 @@ fn about_shows_the_release_date() {
     let mut g = Gui::new("about", &[]);
     g.cmd("cm_About"); assert!(g.shows(&format!("{}  (released on 20", env!("CARGO_PKG_VERSION"))));
 }
+
+#[test]
+fn drive_buttons_show_their_letters() {
+    let mut g = Gui::new("letters", &[]);
+    let d = |l: &str, n: &str, p: &str| util::Drive { letter: l.into(), label: n.into(), path: p.into(), icon: "drive-harddisk" };
+    g.app.drives = vec![d("c", "/", "/"), d("d", "Work", "/work"), d("h", "~", "/home/x"), d("e", "E:", "E:/")]; g.frame();
+    for l in ["C: /", "D: Work", "H: ~", "E:"] { assert!(g.shows(l), "{l}"); }
+    // no room for names
+    g.app.drives = (0..12).map(|i| d(&"cdefghijklmn"[i..=i], "a long name of a drive", &format!("/{i}"))).collect(); g.frame();
+    assert!(g.shows("D:") && !g.shows("D: a long"));
+}
+
+#[test]
+fn a_button_leads_to_its_folder() {
+    let mut g = Gui::with("goto", &[("r/apps/tool.AppImage", "x"), ("r/docs/", "")], || config::set("buttons", serde_json::json!([])));
+    let (tool, docs) = (g.p("r/apps/tool.AppImage"), g.p("r/docs"));
+    g.app.add_buttons(vec![tool, docs], 0); g.cmd("cm_AddToButtonBar"); g.frame();
+    let mut b = crate::buttonbar::load(); b.push(("cm_Copy".into(), String::new(), String::new())); b.push(("/gone/x".into(), String::new(), String::new())); crate::buttonbar::store(&b); g.frame();
+    let go = |g: &mut Gui, i: usize| { g.right_click_at(24.0 + 34.0 * i as f32, 53.0); assert!(g.click("Go to its folder")); g.frame(); };
+    go(&mut g, 0); assert_eq!((g.here(), g.cur()), (g.p("r/apps"), "tool.AppImage".into()));
+    go(&mut g, 1); assert_eq!((g.here(), g.cur()), (g.p("r"), "docs".into()));
+    // nothing to go to
+    for i in [2, 3] { go(&mut g, i); assert_eq!(g.here(), g.p("r")); g.key("Esc"); }
+}
+
+#[test]
+fn icons_are_chosen_from_a_list() {
+    let mut g = Gui::with("icons", &[], || config::set("buttons", serde_json::json!([["gimp %s", "", "Gimp"], ["cd /usr", "", "usr"]])));
+    // in the settings: chosen for the marked button without a further click
+    g.cmd("cm_Config"); g.click("Button bar"); assert!(g.click("Choose…")); assert_eq!(g.title(), "Choose icon");
+    g.type_text("hotl"); g.frame(); assert!(!g.shows("copy")); assert!(g.click("hotlist")); assert_eq!(g.title(), "Settings"); assert!(g.click("OK"));
+    assert_eq!(crate::buttonbar::load()[0].1, "tool:hotlist"); assert_eq!(crate::buttonbar::load()[1].1, "");
+    // with the right button, and back again
+    g.right_click_at(58.0, 53.0); assert!(g.click("Choose icon…")); g.type_text("home"); g.frame(); assert!(g.click("home")); assert_eq!(crate::buttonbar::load()[1].1, "tool:home");
+    g.right_click_at(58.0, 53.0); g.click("Choose icon…"); assert!(g.click("Automatic")); assert_eq!(crate::buttonbar::load()[1].1, "");
+    // a new button
+    g.right_click_at(700.0, 53.0); g.click("New button…"); g.type_text("x"); g.click("Choose…"); g.type_text("usb"); g.frame(); g.click("usb"); assert_eq!(g.title(), "New button"); g.key("Enter");
+    assert_eq!(crate::buttonbar::load()[2], ("x".into(), "tool:usb".into(), String::new()));
+    for (n, i) in crate::buttonbar::own_icons() { assert!(crate::buttonbar::chosen_icon(&i, 40).is_some(), "{n}"); }
+}

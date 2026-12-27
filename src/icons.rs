@@ -87,6 +87,8 @@ pub fn set_dark(dark: bool) { DARK.with(|d| d.set(dark)); }
 
 pub fn tool(cmd: &str, size: u32) -> Option<Image> { line(tool_name(cmd)?, size) }
 
+/// The names of all line icons.
+pub fn line_names() -> impl Iterator<Item = &'static str> { d::TOOL.iter().map(|x| x.0) }
 /// Line icon by its file name in icons/tool.
 pub fn line(n: &str, size: u32) -> Option<Image> { line_on(n, size, DARK.with(|d| d.get())) }
 /// The same for a given background, whatever the theme is.

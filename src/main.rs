@@ -12,6 +12,7 @@ mod dialogs;
 mod fileops;
 mod i18n;
 mod icon_data;
+mod front;
 mod icons;
 mod imageview;
 mod lister;

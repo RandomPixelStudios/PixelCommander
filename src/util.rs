@@ -527,7 +527,11 @@ pub fn spawn_detached(args: &[String], cwd: Option<&str>) -> Result<(), String> 
     c.args(rest).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(d) = cwd { c.current_dir(d); }
     #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(0); }
-    spawn_and_forget(c).map_err(|e| format!("{exe}: {e}"))
+    let front = crate::front::before();
+    front.prepare(&mut c);
+    spawn_and_forget(c).map_err(|e| format!("{exe}: {e}"))?;
+    front.go();
+    Ok(())
 }
 
 #[cfg(not(test))]
@@ -537,12 +541,16 @@ pub fn open_default(path: &str) -> bool { open::that_detached(path).is_ok() }
 #[cfg(not(test))]
 pub fn open_default_or(path: &str, failed: impl FnOnce() + Send + 'static) {
     #[cfg(windows)]
-    if !open_default(path) { failed(); }
+    { crate::front::before().go(); if !open_default(path) { failed(); } }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let cmds = open::commands(path);
         std::thread::spawn(move || {
+            let mut cmds = cmds;
+            let front = crate::front::before();
+            for c in &mut cmds { front.prepare(c); }
+            front.go();
             for mut c in cmds {
                 let t = std::time::Instant::now();
                 match c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).status() {

@@ -1,6 +1,6 @@
 [package]
 name = "pixelcommander"
-version = "2.5.0"
+version = "2.6.0"
 edition = "2024"
 description = "Fast two-panel file manager for Linux and Windows"
 license = "MIT"
@@ -36,6 +36,8 @@ dirs = "5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# bring started programs to the front (pixelui uses it as well)
+x11rb = "0.13"
 
 [features]
 # build OpenSSL from source and link it statically (portable Linux packages)

@@ -2024,7 +2024,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pixelcommander"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "bzip2 0.4.4",
  "chrono",
@@ -2052,6 +2052,7 @@ dependencies = [
  "trash",
  "ureq",
  "winresource",
+ "x11rb",
  "xz2",
  "zip",
  "zstd",

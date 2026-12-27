@@ -288,12 +288,16 @@ impl PixelApp {
                 }
             }
             if show_buttons {
-                // full names if there is room, otherwise the letters
-                let long: Vec<String> = drives.iter().map(|d| elide(FontId::Sans, ui.font_size(), &d.label, 110.0)).collect();
+                // letter and name if there is room, otherwise the letters
+                let short: Vec<String> = drives.iter().map(|d| if d.letter.is_empty() { String::new() } else { format!("{}:", d.letter.to_uppercase()) }).collect();
+                let long: Vec<String> = drives.iter().zip(&short).map(|(d, l)| {
+                    let name = elide(FontId::Sans, ui.font_size(), &d.label, 110.0);
+                    if l.is_empty() || name == *l { name } else { format!("{l} {name}") }
+                }).collect();
                 let names_fit = long.iter().map(|l| ui.text_width(l) + 42.0).sum::<f32>() < free_r.w;
                 let mut x = br.x;
                 for (i, d) in drives.iter().enumerate() {
-                    let label = if names_fit || d.letter.is_empty() { &long[i] } else { &d.letter };
+                    let label = if names_fit || d.letter.is_empty() { &long[i] } else { &short[i] };
                     let w = ui.text_width(label) + 40.0;
                     if x + w > free_r.right() { break; }
                     let img = icons::drive(d.icon, 32);

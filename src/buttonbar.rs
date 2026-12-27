@@ -43,6 +43,14 @@ pub fn document(cmd: &str) -> Option<String> {
 }
 fn is_appimage(p: &str) -> bool { p.to_lowercase().ends_with(".appimage") }
 
+/// The file, folder or program behind a button.
+fn target(cmd: &str) -> Option<String> {
+    if cmd.starts_with("cm_") { return None; }
+    if let Some(d) = cd_target(cmd) { return Path::new(&d).exists().then_some(d); }
+    let p = util::expand_user(&util::split_command(cmd).into_iter().next()?);
+    if p.is_empty() { None } else if Path::new(&p).is_absolute() { Path::new(&p).exists().then_some(p) } else { config::which(&p).map(|p| p.to_string_lossy().into_owned()) }
+}
+
 /// The button for a file or folder that was dropped on the bar.
 pub fn button_for(path: &str) -> Button {
     let name = util::basename(path);
@@ -64,6 +72,42 @@ fn exec_command(e: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------- icons
+
+/// Drawings of PixelCommander that can be chosen besides the ones of the commands.
+const OTHER: [&str; 5] = ["folder", "exe", "home", "drive", "usb"];
+/// The icon chosen for a button: "tool:name" is one of PixelCommander, everything else a file.
+pub fn chosen_icon(icon: &str, size: u32) -> Option<Image> {
+    match icon.strip_prefix("tool:") {
+        Some("folder") => icons::folder(size), Some("exe") => icons::exe(size), Some("home") => icons::drive("user-home", size),
+        Some("drive") => icons::drive("", size), Some("usb") => icons::drive("drive-removable-media", size),
+        Some(n) => icons::line(n, size),
+        None => if icon.is_empty() { None } else { icons::from_file(icon, size) },
+    }
+}
+/// The chosen icon, or the one that is found automatically.
+pub fn icon_of(cmd: &str, icon: &str, size: u32, ui: &mut Ui) -> Option<Image> { chosen_icon(icon, size).or_else(|| if cmd.trim().is_empty() { None } else { auto_icon(cmd, size, ui) }) }
+
+/// Name and icon value of everything the icon dialog offers.
+pub fn own_icons() -> Vec<(String, String)> { OTHER.iter().copied().chain(icons::line_names()).map(|n| (n.replace('_', " "), format!("tool:{n}"))).collect() }
+/// The icons of installed programs, by name.
+pub fn installed_icons(home: &Path) -> Vec<(String, String)> {
+    let mut all = std::collections::BTreeMap::new();
+    let mut add = |d: PathBuf| for f in std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()) {
+        if f.extension().is_some_and(|x| x == "svg" || x == "png") && let Some(n) = f.file_stem() { all.entry(n.to_string_lossy().into_owned()).or_insert_with(|| f.to_string_lossy().into_owned()); }
+    };
+    if cfg!(unix) {
+        // the best sizes first: later ones do not replace them
+        for s in SIZES { for b in icon_bases(home) { add(b.join("hicolor").join(s).join("apps")); } }
+        add("/usr/share/pixmaps".into());
+    }
+    all.into_iter().collect()
+}
+
+const SIZES: [&str; 11] = ["scalable", "512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32", "64", "48", "32"];
+fn icon_bases(home: &Path) -> [PathBuf; 6] {
+    [home.join(".local/share/icons"), home.join(".icons"), "/usr/local/share/icons".into(), "/usr/share/icons".into(),
+        "/var/lib/flatpak/exports/share/icons".into(), home.join(".local/share/flatpak/exports/share/icons")]
+}
 
 /// The icon of a button without its own icon file. Programs are looked up in the background.
 pub fn auto_icon(cmd: &str, size: u32, ui: &mut Ui) -> Option<Image> {
@@ -112,10 +156,9 @@ fn program_icon(exe: &str, store: &Path, home: &Path) -> Option<String> {
 fn find_icon(name: &str, home: &Path) -> Option<String> {
     if name.is_empty() { return None; }
     if util::is_abs(name) { return Path::new(name).is_file().then(|| name.to_string()); }
-    let bases = [home.join(".local/share/icons"), home.join(".icons"), "/usr/local/share/icons".into(), "/usr/share/icons".into(),
-        "/var/lib/flatpak/exports/share/icons".into(), home.join(".local/share/flatpak/exports/share/icons")];
+    let bases = icon_bases(home);
     let file = |d: PathBuf| ["svg", "png"].iter().map(|x| d.join(format!("{name}.{x}"))).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
-    let theme = |t: PathBuf| ["scalable", "512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "32x32", "64", "48", "32"].iter()
+    let theme = |t: PathBuf| SIZES.iter()
         .find_map(|s| file(t.join(s).join("apps")).or_else(|| file(t.join("apps").join(s))));
     bases.iter().find_map(|b| theme(b.join("hicolor")))
         .or_else(|| file("/usr/share/pixmaps".into()))
@@ -191,7 +234,7 @@ impl PixelApp {
             if is_sep(b) { ui.vline(br.x + 5.0, br.y + 7.0, br.bottom() - 7.0, t.dark.with_alpha(110)); continue; }
             let (cmd, icon, tip) = b;
             let tip = Some(tip).filter(|s| !s.is_empty()).map(|s| tr(s)).or_else(|| commands::label(cmd).map(tr)).unwrap_or(cmd.clone());
-            let img = if icon.is_empty() { None } else { icons::from_file(icon, 40) }.or_else(|| auto_icon(cmd, 40, ui));
+            let img = icon_of(cmd, icon, 40, ui);
             let abbr = commands::BUTTON_ABBR.iter().find(|x| x.0 == cmd).map(|x| x.1).unwrap_or("?");
             let checked = match cmd.as_str() { "cm_BriefView" => mode == Mode::Brief, "cm_FullView" => mode == Mode::Full, "cm_ThumbnailsView" => mode == Mode::Thumbs,
                 "cm_TreeView" => mode == Mode::Tree, "cm_QuickView" => self.quick_view, "cm_ConfigShowHidden" => config::b("show_hidden"), _ => false };
@@ -212,9 +255,13 @@ impl PixelApp {
         }
         let at = self.bar_menu;
         let mut act = "";
+        let go = if ui.popup_open(Id::new("btn-menu")) { at.and_then(|i| target(&buttons.get(i)?.0)) } else { None };
         ui.popup_menu(Id::new("btn-menu"), |m| {
             if at.is_some() {
+                if m.item_ex(&tr("Go to its folder"), "", go.is_some(), None) { act = "go"; }
+                m.separator();
                 if m.item(&tr("Change button…"), "") { act = "edit"; }
+                if m.item(&tr("Choose icon…"), "") { act = "icon"; }
                 if m.item(&tr("Remove button"), "") { act = "remove"; }
                 m.separator();
             }
@@ -226,6 +273,17 @@ impl PixelApp {
         let next = at.map_or(buttons.len(), |i| i + 1);
         match act {
             "edit" => if let Some((i, b)) = at.and_then(|i| Some((i, buttons.get(i)?))) { self.dialogs.push(Dialog::button(Some(i), i, b.clone())); },
+            "go" => if let Some(p) = go {
+                let (a, name) = (self.active, util::basename(&p));
+                if let Err(e) = self.set_location_select(a, &util::parent_dir(&p), Some(&name)) { self.error(&e); }
+                self.focus_list(ui);
+            },
+            "icon" => if let Some((i, b)) = at.and_then(|i| Some((i, buttons.get(i)?.clone()))) {
+                self.dialogs.push(Dialog::icon(&b.1, move |_, _, icon| {
+                    let mut all = load();
+                    if let Some(x) = all.get_mut(i).filter(|x| x.0 == b.0) { x.1 = icon; store(&all); config::save(); }
+                }));
+            },
             "new" => self.dialogs.push(Dialog::button(None, next, Default::default())),
             "remove" | "sep" => {
                 let mut b = buttons;

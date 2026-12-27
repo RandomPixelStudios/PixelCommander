@@ -845,5 +845,8 @@
 "released on %s": "publicado em %s",
 "Show contents": "Mostrar conteúdo",
 "No program is set up for this file type:\n%s\n\nChoose a program?": "Nenhum programa está configurado para este tipo de arquivo:\n%s\n\nEscolher um programa?",
-"Enter opens archives (zip, tar, 7z, rar…) like folders, otherwise with the system program": "Enter abre arquivos compactados (zip, tar, 7z, rar…) como pastas; senão, com o programa do sistema"
+"Enter opens archives (zip, tar, 7z, rar…) like folders, otherwise with the system program": "Enter abre arquivos compactados (zip, tar, 7z, rar…) como pastas; senão, com o programa do sistema",
+"Go to its folder": "Ir para a pasta",
+"Choose icon…": "Escolher ícone…",
+"Image file…": "Arquivo de imagem…"
 }
