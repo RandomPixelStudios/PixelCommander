@@ -25,6 +25,8 @@ pub enum Kind {
     Split { path: String, dest: String, size: String, crc: bool },
     SelectGroup { select: bool, mask: String, first: bool },
     Hotlist { items: Vec<(String, String)>, st: TableState, name: String, path: String },
+    /// `edit`: number of the button that is changed, otherwise a new one is put at `at`.
+    Button { edit: Option<usize>, at: usize, cmd: String, icon: String, tip: String, files: Option<(bool, FileDialog)> },
     Network { proto: usize, host: String, port: String, user: String, password: String, path: String, st: TableState, trust: Option<String>, wait: Option<Connecting> },
     Settings(Box<crate::settings::Settings>),
     Wizard(Box<crate::settings::Wizard>),
@@ -102,13 +104,16 @@ impl Dialog {
         let items = config::get("hotlist").as_array().map(|a| a.iter().filter_map(|x| { let v = x.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string())) }).collect()).unwrap_or_default();
         Self::new(&tr("Configure hotlist"), 620.0, 440.0, Kind::Hotlist { items, st: TableState::default(), name: String::new(), path: String::new() })
     }
+    pub fn button(edit: Option<usize>, at: usize, b: crate::buttonbar::Button) -> Self {
+        Self::new(&tr(if edit.is_some() { "Change button" } else { "New button" }), 640.0, 230.0, Kind::Button { edit, at, cmd: b.0, icon: b.1, tip: b.2, files: None })
+    }
     pub fn network() -> Self {
         Self::new(&tr("Network connection"), 560.0, 420.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None, wait: None })
     }
     pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
     pub fn keyboard() -> Self { Self::new(&tr("Keyboard shortcuts"), 640.0, 560.0, Kind::Keyboard { st: TableState::default() }) }
-    pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 480.0, 320.0, Kind::About) }
+    pub fn about() -> Self { Self::new(&tr("About PixelCommander"), 540.0, 320.0, Kind::About) }
     pub fn update_available(ver: &str, url: &str) -> Self { Self::new(&tr("Update available"), 520.0, 200.0, Kind::Update { ver: ver.into(), url: url.into(), never: false }) }
     pub fn confirm_exit() -> Self { Self::new(&tr("Exit"), 360.0, 130.0, Kind::ConfirmExit) }
     pub fn unsaved(text: &str) -> Self { let mut d = Self::message(&tr("Exit"), text); d.kind = Kind::Unsaved { text: text.to_string() }; d }
@@ -133,6 +138,36 @@ pub fn check(ui: &mut Ui, v: &mut bool, text: &str) -> bool { let r = ui.take_to
 fn long_text(ui: &mut Ui, r: Rect, text: &str, c: Color) {
     ui.scroll_area(Id::new(("long-text", text.len())), r, |ui| { let h = ui.label_wrapped(ui.rect, text, c); ui.take_top(h); });
 }
+/// F5 / F6 in a field with a path select its parts one after the other: name, name with extension, everything, folder.
+#[derive(Default)]
+struct PathSel { id: Option<Id>, text: String, step: usize }
+
+fn path_parts(text: &str) -> Vec<(usize, usize)> {
+    let c: Vec<char> = text.chars().collect();
+    let sep = |c: &char| *c == '/' || (cfg!(windows) && *c == '\\');
+    // "/a/b/": b is the name
+    let end = c.iter().rposition(|x| !sep(x)).map_or(0, |i| i + 1);
+    let from = c[..end].iter().rposition(sep).map_or(0, |i| i + 1);
+    let name: String = c[from..end].iter().collect();
+    let stem = from + util::split_ext(&name, false).0.chars().count();
+    // the folder without the separator behind it, except for "/" and "C:\"
+    let dir = if from > 1 && !(cfg!(windows) && c[from - 2] == ':') { from - 1 } else { from };
+    let mut v = Vec::new();
+    for p in [(from, stem), (from, end), (0, c.len()), (0, dir)] { if p.0 < p.1 && !v.contains(&p) { v.push(p); } }
+    v
+}
+/// Call before drawing the field `id`.
+pub fn path_keys(ui: &mut Ui, id: Id, text: &str) {
+    if !ui.has_focus(id) || !(ui.key(Key::F(5), Mods::NONE) || ui.key(Key::F(6), Mods::NONE)) { return; }
+    let parts = path_parts(text);
+    if parts.is_empty() { return; }
+    let st = ui.state::<PathSel>(Id::new("path-sel"));
+    st.step = if st.id == Some(id) && st.text == text { (st.step + 1) % parts.len() } else { 0 };
+    st.id = Some(id); st.text = text.to_string();
+    let (a, b) = parts[st.step];
+    ui.text_edit_select(id, a, b);
+}
+fn path_field(ui: &mut Ui, id: Id, r: Rect, text: &mut String) -> EditResponse { path_keys(ui, id, text); ui.text_edit(id, r, text) }
 /// Do the keys belong to the list of a dialog? Not while one of its text fields is used.
 pub fn list_keys(ui: &Ui, fields: &[Id]) -> bool { ui.focused_id().is_none_or(|f| !fields.contains(&f)) }
 fn buttons(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
@@ -291,8 +326,7 @@ pub fn apps_for(path: &str) -> Vec<(String, String)> {
     if cfg!(windows) { return vec![("Notepad".into(), "notepad".into()), ("Paint".into(), "mspaint".into()), ("WordPad".into(), "write".into())]; }
     let mime = util::mime_for(path);
     let home = util::home_str();
-    let dirs = [format!("{home}/.local/share/applications"), "/usr/share/applications".into(), "/usr/local/share/applications".into(),
-        "/var/lib/flatpak/exports/share/applications".into(), format!("{home}/.local/share/flatpak/exports/share/applications")];
+    let dirs = util::desktop_dirs(&home);
     let lang = crate::i18n::language();
     let (mut res, mut other) = (Vec::new(), Vec::new());
     let mut seen = std::collections::HashSet::new();
@@ -303,9 +337,7 @@ pub fn apps_for(path: &str) -> Vec<(String, String)> {
             let fname = f.file_name().unwrap().to_string_lossy().into_owned();
             if !fname.ends_with(".desktop") || !seen.insert(fname.clone()) { continue; }
             let Ok(text) = std::fs::read_to_string(&f) else { continue };
-            let mut info = std::collections::HashMap::new();
-            let mut sect = String::new();
-            for line in text.lines() { let l = line.trim(); if l.starts_with('[') { sect = l.into(); continue; } if sect == "[Desktop Entry]" && let Some((k, v)) = l.split_once('=') { info.entry(k.to_string()).or_insert(v.to_string()); } }
+            let info = util::desktop_entry(&text);
             if info.get("NoDisplay").map(|s| s == "true").unwrap_or(false) || info.get("Type").map(|s| s.as_str()) != Some("Application") || !info.contains_key("Exec") { continue; }
             let name = info.get(&format!("Name[{lang}]")).or(info.get("Name")).cloned().unwrap_or(fname);
             let item = (name, info["Exec"].clone());
@@ -331,11 +363,12 @@ impl PixelApp {
         let (id, title, w, h) = (d.id, d.title.clone(), d.w, d.h);
         let mut after: Option<Cb> = None;
         if !std::mem::replace(&mut d.shown, true) {
+            *ui.state::<PathSel>(Id::new("path-sel")) = PathSel::default();
             // the keyboard goes to the field that is changed most often (the other dialogs do this themselves)
             let field = match &d.kind {
                 Kind::Pack { archive, .. } => Some(("pack-target", archive, false)), Kind::Unpack { dest, .. } => Some(("unpack-dest", dest, false)),
                 Kind::Link { dst, .. } => Some(("link-dst", dst, false)), Kind::Split { size, .. } => Some(("split-size", size, true)),
-                Kind::Network { host, .. } => Some(("net-host", host, true)), _ => None,
+                Kind::Network { host, .. } => Some(("net-host", host, true)), Kind::Button { cmd, .. } => Some(("btn-cmd", cmd, true)), _ => None,
             };
             if let Some((id, text, all)) = field {
                 let (id, n) = (Id::new(id), text.chars().count());
@@ -363,9 +396,12 @@ impl PixelApp {
         if add {
             let loc = self.ap().location();
             let name = util::basename(&loc);
-            let mut arr = config::get("hotlist").as_array().cloned().unwrap_or_default();
-            arr.push(serde_json::json!([if name.is_empty() { loc.clone() } else { name }, loc]));
-            config::set("hotlist", serde_json::Value::Array(arr)); config::save();
+            let name = if name.is_empty() { loc.clone() } else { name };
+            self.dialogs.push(Dialog::input(&tr("Add to hotlist"), &tr("Name:"), &name.clone(), "", move |_, _, n| {
+                let mut arr = config::get("hotlist").as_array().cloned().unwrap_or_default();
+                arr.push(serde_json::json!([if n.trim().is_empty() { name } else { n.trim().to_string() }, loc]));
+                config::set("hotlist", serde_json::Value::Array(arr)); config::save();
+            }));
         }
         if cfg { self.dialogs.push(Dialog::hotlist()); }
         if edit { let p = self.ap_mut(); p.path_edit = Some(p.location_text()); }
@@ -452,6 +488,7 @@ impl PixelApp {
                 let r = ui.take_top(ui.row_height() + 6.0);
                 let eid = Id::new(("input", label.as_str()));
                 if *first { ui.request_focus(eid); ui.text_edit_select_all(eid, text); *first = false; }
+                path_keys(ui, eid, text);
                 let resp = if hist.is_empty() { ui.text_edit(eid, r, text) } else { let h = config::strings(hist); ui.combo_edit(eid, r, text, &h) };
                 let b = buttons(ui, &["OK", "Cancel"]);
                 if resp.submitted || b == Some(0) {
@@ -475,7 +512,7 @@ impl PixelApp {
                     if entries.len() == 1 && !entries[0].is_dir && !target.ends_with(util::sep()) { ui.text_edit_select(eid, n - base.chars().count(), n - base.chars().count() + stem); } else { ui.text_edit_select(eid, n, n); }
                     *first = false;
                 }
-                let resp = ui.text_edit(eid, r, target);
+                let resp = path_field(ui, eid, r, target);
                 ui.take_top(8.0);
                 let r = row(ui, &tr("Only files of this type:"), 200.0);
                 ui.text_edit(Id::new("copy-mask"), r, mask);
@@ -501,7 +538,7 @@ impl PixelApp {
             }
             Kind::Link { src, dst, symlink } => {
                 let r = row(ui, &tr("Link to:"), 120.0); ui.label(r, src);
-                let r = row(ui, &tr("Link name:"), 120.0); ui.text_edit(Id::new("link-dst"), r, dst);
+                let r = row(ui, &tr("Link name:"), 120.0); path_field(ui, Id::new("link-dst"), r, dst);
                 let r = ui.take_top(ui.row_height() + 2.0);
                 let c = r.split_h(&[Len::Fill(1.0), Len::Fill(1.0)], 8.0);
                 if ui.radio(c[0], *symlink, &tr("Symbolic link")) { *symlink = true; }
@@ -611,7 +648,7 @@ impl PixelApp {
             }
             Kind::Pack { sources, base, archive: arc, fmt, mv, each, level, password } => {
                 let r = ui.take_top(ui.row_height()); ui.label(r, &trf!("Pack %d object(s) to:", sources.len()));
-                let r = ui.take_top(ui.row_height() + 6.0); ui.text_edit(Id::new("pack-target"), r, arc);
+                let r = ui.take_top(ui.row_height() + 6.0); path_field(ui, Id::new("pack-target"), r, arc);
                 ui.take_top(6.0);
                 let fmts: Vec<String> = archive::PACK_FORMATS.iter().map(|s| s.to_string()).collect();
                 let r = row(ui, &tr("Format:"), 160.0);
@@ -640,7 +677,7 @@ impl PixelApp {
             }
             Kind::Unpack { archives, dest, separate, mask, inner } => {
                 let r = ui.take_top(ui.row_height()); ui.label(r, &trf!("Unpack %d archive(s) to:", archives.len()));
-                let r = ui.take_top(ui.row_height() + 6.0); ui.text_edit(Id::new("unpack-dest"), r, dest);
+                let r = ui.take_top(ui.row_height() + 6.0); path_field(ui, Id::new("unpack-dest"), r, dest);
                 ui.take_top(6.0);
                 if inner.is_none() {
                     let r = row(ui, &tr("Only files of this type:"), 200.0); ui.text_edit(Id::new("unpack-mask"), r, mask);
@@ -662,7 +699,7 @@ impl PixelApp {
                 let c = r.split_h(&[Len::Fill(1.0); 5], 4.0);
                 for (i, a) in algos.iter().enumerate() { if ui.radio(c[i], *algo == i, &if *a == "crc32" { "CRC32 (SFV)".to_string() } else { a.to_uppercase() }) { *algo = i; } }
                 check(ui, single, &tr("One checksum file for all files"));
-                if *single { let r = row(ui, &tr("File name:"), 120.0); ui.text_edit(Id::new("ck-name"), r, name); }
+                if *single { let r = row(ui, &tr("File name:"), 120.0); path_field(ui, Id::new("ck-name"), r, name); }
                 let (b, rest) = ui.rect.cut_bottom(ui.row_height() + 14.0); ui.rect = rest;
                 ui.frame_sunken(ui.rect, false);
                 let inner = ui.rect.shrink(4.0);
@@ -685,7 +722,7 @@ impl PixelApp {
             }
             Kind::Split { path, dest, size, crc } => {
                 let r = row(ui, &tr("File:"), 140.0); ui.label(r, path);
-                let r = row(ui, &tr("Target folder:"), 140.0); ui.text_edit(Id::new("split-dest"), r, dest);
+                let r = row(ui, &tr("Target folder:"), 140.0); path_field(ui, Id::new("split-dest"), r, dest);
                 let r = row(ui, &tr("Part size:"), 140.0);
                 let presets = ["1.44M", "10M", "100M", "650M", "700M", "1G", "4095M"].map(String::from).to_vec();
                 ui.combo_edit(Id::new("split-size"), Rect::new(r.x, r.y, 160.0, r.h), size, &presets);
@@ -737,9 +774,62 @@ impl PixelApp {
                 ui.rect = bot;
                 ui.take_top(6.0);
                 let r = row(ui, &tr("Name:"), 80.0); ui.text_edit(Id::new("hot-name"), r, name);
-                let r = row(ui, &tr("Folder:"), 80.0); ui.text_edit(Id::new("hot-path"), r, path);
+                let r = row(ui, &tr("Folder:"), 80.0); path_field(ui, Id::new("hot-path"), r, path);
                 match buttons(ui, &["OK", "Cancel"]) {
                     Some(0) => { config::set("hotlist", serde_json::Value::Array(items.iter().map(|(n, p)| serde_json::json!([n, p])).collect())); config::save(); false }
+                    Some(_) => false, None => true,
+                }
+            }
+            Kind::Button { edit, at, cmd, icon, tip, files } => {
+                if let Some((for_icon, f)) = files {
+                    if let Some(r) = f.show(ui) {
+                        if let Some(p) = r.map(|p| p.to_string_lossy().into_owned()) {
+                            if *for_icon { *icon = p; } else {
+                                let b = crate::buttonbar::button_for(&p);
+                                *cmd = b.0; *icon = b.1; if tip.is_empty() { *tip = b.2; }
+                            }
+                        }
+                        *files = None;
+                    }
+                    return true;
+                }
+                let start = self.ap().cwd();
+                let bw = |ui: &Ui, t: &str| ui.button_width(&tr(t)) + 6.0;
+                let r = row(ui, &tr("Command:"), 120.0);
+                let (r, fo) = { let w = bw(ui, "Folder…"); let c = r.cut_right(w); (c.1, c.0) };
+                let (r, pr) = { let w = bw(ui, "File…"); let c = r.cut_right(w); (c.1, c.0) };
+                let cmds: Vec<String> = crate::commands::COMMANDS.iter().map(|c| c.0.to_string()).collect();
+                let id = Id::new("btn-cmd");
+                path_keys(ui, id, cmd);
+                ui.combo_edit(id, r, cmd, &cmds);
+                let inset = |r: Rect| Rect::new(r.x + 6.0, r.y, r.w - 6.0, r.h);
+                if ui.button(inset(pr), &tr("File…")).clicked { *files = Some((false, FileDialog::open(&tr("Program or file")).dir(&start))); }
+                if ui.button(inset(fo), &tr("Folder…")).clicked { *files = Some((false, FileDialog::folder(&tr("Folder")).dir(&start))); }
+                let r = row(ui, &tr("Icon:"), 120.0);
+                let (r, pick) = { let w = bw(ui, "File…"); let c = r.cut_right(w); (c.1, c.0) };
+                let (pic, r) = r.cut_left(34.0);
+                let img = if icon.is_empty() { None } else { crate::icons::from_file(icon, 40) }.or_else(|| if cmd.trim().is_empty() { None } else { crate::buttonbar::auto_icon(cmd, 40, ui) });
+                if let Some(i) = img { ui.image(Rect::new(pic.x + 2.0, pic.y + (pic.h - 24.0) / 2.0, 24.0, 24.0), &i); }
+                path_keys(ui, Id::new("btn-icon"), icon);
+                ui.text_edit_ex(Id::new("btn-icon"), r, icon, &tr("empty = automatic"), false);
+                if ui.button(inset(pick), &tr("File…")).clicked {
+                    let dir = if icon.is_empty() { start } else { util::parent_dir(icon) };
+                    let pats: Vec<String> = crate::icons::IMAGE_EXT.iter().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_uppercase())]).collect();
+                    let mut f = FileDialog::open(&tr("Icon")).dir(dir);
+                    // set directly: the list of all patterns would not fit into the dialog
+                    f.filters = vec![(tr("Images"), pats)];
+                    *files = Some((true, f));
+                }
+                let r = row(ui, &tr("Tooltip:"), 120.0); ui.text_edit(Id::new("btn-tip"), r, tip);
+                match buttons(ui, &["OK", "Cancel"]) {
+                    Some(0) => {
+                        if cmd.trim().is_empty() { return true; }
+                        let mut all = crate::buttonbar::load();
+                        let b = (cmd.trim().to_string(), icon.trim().to_string(), tip.trim().to_string());
+                        match *edit { Some(i) if i < all.len() => all[i] = b, _ => { let i = (*at).min(all.len()); all.insert(i, b); } }
+                        crate::buttonbar::store(&all); config::save();
+                        false
+                    }
                     Some(_) => false, None => true,
                 }
             }
@@ -827,7 +917,7 @@ impl PixelApp {
             }
             Kind::About => {
                 if let Some((w, h, rgba)) = crate::icons::app_icon() && let Some(img) = Image::from_rgba(w, h, &rgba) { let r = ui.take_top(72.0); ui.image(r.centered(64.0, 64.0), &img); }
-                let r = ui.take_top(28.0); ui.text_in(r, &format!("PixelCommander {}", env!("CARGO_PKG_VERSION")), FontId::Bold, ui.font_size() + 5.0, fg, 0.5);
+                let r = ui.take_top(28.0); ui.text_in(r, &format!("PixelCommander {}  ({})", env!("CARGO_PKG_VERSION"), trf!("released on %s", env!("PC_RELEASE_DATE"))), FontId::Bold, ui.font_size() + 5.0, fg, 0.5);
                 for line in [tr("Fast two-panel file manager."), tr("Written in Rust with pixelui."), format!("{} {}", tr("Display:"), pixelui::backend_name())] { let r = ui.take_top(ui.row_height() + 2.0); ui.text_in(r, &line, FontId::Sans, ui.font_size(), fg, 0.5); }
                 ui.take_top(12.0);
                 let r = ui.take_top(24.0); if ui.link(r.centered(ui.text_width(crate::updater::GITHUB_URL) + 4.0, 22.0), crate::updater::GITHUB_URL) { util::open_default(crate::updater::GITHUB_URL); }

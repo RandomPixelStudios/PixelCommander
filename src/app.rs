@@ -1,5 +1,5 @@
 //! Main window: menu, button bar, drive bars, two tabbed panels, command line, F-key bar.
-use crate::{commands::{self, COMMANDS, FKEYS, MENUS, SEPARATORS_AFTER}, config, dialogs::Dialog, fileops::Job, i18n::tr, icons,
+use crate::{commands::{self, FKEYS}, config, dialogs::Dialog, fileops::Job, i18n::tr, icons,
     panel::{Mode, Panel, PanelEvent}, util, vfs::{Entry, Fs}, windows::Windows};
 use pixelui::*;
 use std::time::Duration;
@@ -47,6 +47,13 @@ pub struct PixelApp {
     pub cmd_history: bool,
     /// Size of the window when it is not maximized, and whether it is.
     pub win_size: (f32, f32), pub maximized: bool,
+    pub menu: crate::menu::MenuBar,
+    /// Place of the button bar and of its buttons (last frame).
+    pub bar: (Rect, Vec<Rect>),
+    /// Button the menu of the bar was opened on.
+    pub bar_menu: Option<usize>,
+    /// Files no program could be found for.
+    pub open_failed: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
 }
 
 pub const LIST_ID: Id = Id(0x5ce1_1157);
@@ -60,18 +67,31 @@ impl PixelApp {
         let mut app = PixelApp { waker, sides: [Side { tabs: vec![], active: 0, key: "left", shown: None }, Side { tabs: vec![], active: 0, key: "right", shown: None }], active: 0,
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
             clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_now: false, drives_rx: None, update_check: None,
-            update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now(), cmd_history: false, win_size: (0.0, 0.0), maximized: false };
+            update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now(), cmd_history: false, win_size: (0.0, 0.0), maximized: false,
+            menu: Default::default(), bar: Default::default(), bar_menu: None, open_failed: std::sync::mpsc::channel() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
             let key = app.sides[s].key;
             let st = config::get(key);
             let mut tabs: Vec<serde_json::Value> = st.get("tabs").and_then(|t| t.as_array()).cloned().unwrap_or_default();
             let start = config::s(if s == 0 { "start_left" } else { "start_right" });
-            if !start.is_empty() { tabs = vec![serde_json::json!({"location": start})]; }
-            if let Some(a) = args.get(s) { tabs = vec![serde_json::json!({"location": a})]; }
+            let mut active = st.get("active").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let start = args.get(s).cloned().or((!start.is_empty()).then_some(start));
+            if let Some(start) = start {
+                // the locked tabs stay, the folder asked for is shown next to them, viewed and sorted as before
+                let mut tab = tabs.get(active).map(|t| serde_json::json!({"mode": t["mode"], "sort": t["sort"]})).unwrap_or_else(|| serde_json::json!({}));
+                tabs.retain(|t| t["locked"] == true);
+                active = tabs.iter().position(|t| t["location"] == start.as_str()).unwrap_or_else(|| { tab["location"] = start.into(); tabs.push(tab); tabs.len() - 1 });
+            }
             for t in &tabs {
                 let loc = t.get("location").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let mut p = app.new_panel();
+                let text = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                p.locked = t["locked"] == true;
+                p.lock_nav = t["lock_nav"] == true;
+                p.title = text("title");
+                // kept even if the folder cannot be reached now (drive not mounted): it is there again next time
+                if p.locked { p.lock_dir = Some(text("lock_dir")).filter(|d| !d.is_empty()).unwrap_or(loc.clone()); }
                 // a folder that is gone (or a connection that fails) must not drop the tab with its lock
                 if p.set_location(&loc, None, true, false).is_err() {
                     let mut up = loc.clone();
@@ -79,9 +99,6 @@ impl PixelApp {
                     if p.set_location(&up, None, true, false).is_err() { continue; }
                 }
                 if let Some(m) = t.get("mode").and_then(|v| v.as_str()) { p.set_mode(Mode::from_name(m)); }
-                p.locked = t.get("locked").and_then(|v| v.as_bool()).unwrap_or(false);
-                p.lock_nav = t.get("lock_nav").and_then(|v| v.as_bool()).unwrap_or(false);
-                if p.locked && p.lock_nav { p.lock_dir = t.get("lock_dir").and_then(|v| v.as_str()).map_or(loc, |d| d.to_string()); }
                 if let Some(c) = t.get("sort").and_then(|v| v.as_array()) {
                     p.sort_col = c.first().and_then(|x| x.as_u64()).unwrap_or(0) as usize; p.sort_desc = c.get(1).and_then(|x| x.as_bool()).unwrap_or(false); p.apply();
                 }
@@ -92,8 +109,7 @@ impl PixelApp {
                 let _ = p.set_location(&util::home_str(), None, true, false);
                 app.sides[s].tabs.push(p);
             }
-            let a = st.get("active").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-            app.sides[s].active = a.min(app.sides[s].tabs.len() - 1);
+            app.sides[s].active = active.min(app.sides[s].tabs.len() - 1);
         }
         app.active = if config::s("active_panel") == "right" { 1 } else { 0 };
         app.saved_tabs = app.tabs_state().to_string();
@@ -110,7 +126,7 @@ impl PixelApp {
     pub fn tabs_state(&self) -> serde_json::Value {
         let side = |s: &Side| {
             let tabs: Vec<serde_json::Value> = s.tabs.iter().filter(|p| !matches!(p.fs, Fs::Results(_))).map(|p| serde_json::json!({
-                "location": p.location(), "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "lock_dir": p.lock_dir, "sort": [p.sort_col, p.sort_desc] })).collect();
+                "location": if p.locked && !p.lock_nav && !p.lock_dir.is_empty() { p.lock_dir.clone() } else { p.location() }, "title": p.title, "mode": p.mode.name(), "locked": p.locked, "lock_nav": p.lock_nav, "lock_dir": p.lock_dir, "sort": [p.sort_col, p.sort_desc] })).collect();
             // search results are not saved, the tabs behind them move up
             let active = s.tabs[..s.active].iter().filter(|p| !matches!(p.fs, Fs::Results(_))).count().min(tabs.len().saturating_sub(1));
             serde_json::json!({"tabs": tabs, "active": active})
@@ -128,9 +144,12 @@ impl PixelApp {
 
     pub fn save_state(&mut self) {
         let st = self.tabs_state();
-        self.saved_tabs = st.to_string();
+        let text = st.to_string();
+        // unchanged: another window may have saved its tabs meanwhile
+        let changed = text != self.saved_tabs;
+        self.saved_tabs = text;
         config::with_mut(|c| {
-            for (i, s) in self.sides.iter().enumerate() { c.set(s.key, st[i].clone()); }
+            if changed { for (i, s) in self.sides.iter().enumerate() { c.set(s.key, st[i].clone()); } }
             c.set("active_panel", if self.active == 0 { "left" } else { "right" });
             c.set("splitter", self.splitter as f64);
             if self.win_size.0 > 0.0 { c.set("window_size", serde_json::json!([self.win_size.0.round(), self.win_size.1.round()])); }
@@ -188,6 +207,9 @@ impl PixelApp {
         let was_open = !self.dialogs.is_empty() || !self.jobs.is_empty();
         self.poll_jobs(ui);
         self.poll_update(ui);
+        while let Ok(p) = self.open_failed.1.try_recv() {
+            self.dialogs.push(Dialog::confirm(&tr("Open"), &crate::trf!("No program is set up for this file type:\n%s\n\nChoose a program?", p), false, move |app, _| app.dialogs.push(Dialog::open_with(vec![p]))));
+        }
         for s in 0..2 { if self.sides[s].cur_mut().poll() { ui.repaint(); } }
         self.poll_drives();
         ui.repaint_after(Duration::from_millis(1000));
@@ -200,7 +222,7 @@ impl PixelApp {
         let (logo_r, menu_r) = menu_r.cut_left(34.0);
         if let Some(img) = icons::logo() { ui.image(Rect::new(logo_r.x + 4.0, logo_r.y + (logo_r.h - 24.0) / 2.0, 24.0, 24.0), &img); }
         self.draw_menu(ui, menu_r);
-        if config::b("show_buttonbar") { let r = ui.take_top(38.0); self.draw_buttonbar(ui, r); }
+        if config::b("show_buttonbar") { let h = self.buttonbar_height(ui.rect.w); let r = ui.take_top(h); self.draw_buttonbar(ui, r); } else { self.bar = Default::default(); }
         if config::b("show_fkeys") { let r = ui.take_bottom(rh + 14.0); self.draw_fkeys(ui, r); }
         // also when it is switched off, as long as something is typed there
         if config::b("show_cmdline") || self.cmd_focus || self.cmd_history || !self.cmdline.is_empty() || ui.focused_id() == Some(CMD_ID) { let r = ui.take_bottom(rh + 10.0); self.draw_cmdline(ui, r); }
@@ -223,72 +245,6 @@ impl PixelApp {
         if !dialog_open { self.handle_keys(ui); }
         if ui.close_requested() { self.save_state(); }
         self.autosave_tabs();
-    }
-
-    // ------------------------------------------------------------ menu
-    fn draw_menu(&mut self, ui: &mut Ui, r: Rect) {
-        let mut chosen: Option<String> = None;
-        let show_hidden = config::b("show_hidden");
-        let ap_mode = self.ap().mode; let qv = self.quick_view;
-        let (sort_col, sort_desc) = (self.ap().sort_col, self.ap().sort_desc);
-        ui.menu_bar(Id::new("menubar"), r, |bar| {
-            for (key, title) in MENUS {
-                bar.menu(&commands::menu_title(&tr(title)), |m| {
-                    for (cmd, label, _sc, menu) in COMMANDS {
-                        if menu != key { continue; }
-                        let checked = match *cmd {
-                            "cm_ConfigShowHidden" => Some(show_hidden), "cm_QuickView" => Some(qv),
-                            "cm_BriefView" => Some(ap_mode == Mode::Brief), "cm_FullView" => Some(ap_mode == Mode::Full),
-                            "cm_ThumbnailsView" => Some(ap_mode == Mode::Thumbs), "cm_TreeView" => Some(ap_mode == Mode::Tree),
-                            "cm_SortByName" => Some(sort_col == 0), "cm_SortByExt" => Some(sort_col == 1), "cm_SortBySize" => Some(sort_col == 2),
-                            "cm_SortByDate" => Some(sort_col == 3), "cm_SortByAttr" => Some(sort_col == 4), "cm_ReverseOrder" => Some(sort_desc),
-                            _ => None,
-                        };
-                        if m.item_ex(&tr(label), &commands::shortcut(cmd), true, checked) { chosen = Some(cmd.to_string()); }
-                        if SEPARATORS_AFTER.contains(cmd) { m.separator(); }
-                        if *cmd == "cm_DisconnectNetwork" { m.separator(); }
-                    }
-                    if *key == "config" {
-                        m.separator();
-                        if m.item(&tr("Run setup wizard…"), "") { chosen = Some("pc_SetupWizard".into()); }
-                    }
-                });
-            }
-        });
-        if let Some(c) = chosen { self.run_cmd(ui, &c); }
-    }
-
-    // ------------------------------------------------------------ button bar
-    fn draw_buttonbar(&mut self, ui: &mut Ui, r: Rect) {
-        let t = ui.theme().clone();
-        ui.fill(r, t.window);
-        let buttons = config::get("buttons").as_array().cloned().unwrap_or_default();
-        let mut x = r.x + 8.0;
-        let mut chosen = None;
-        let ap_mode = self.ap().mode;
-        for (i, b) in buttons.iter().enumerate() {
-            let a = b.as_array().cloned().unwrap_or_default();
-            let cmd = a.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if cmd == "-" || cmd.is_empty() { ui.vline(x + 5.0, r.y + 10.0, r.bottom() - 10.0, t.dark.with_alpha(110)); x += 12.0; continue; }
-            let icon_path = a.get(1).and_then(|v| v.as_str()).unwrap_or("");
-            let tip = a.get(2).and_then(|v| v.as_str()).map(tr).filter(|s| !s.is_empty()).or_else(|| commands::label(&cmd).map(tr)).unwrap_or(cmd.clone());
-            let img = if icon_path.is_empty() { None } else { icons::from_file(icon_path, 40) }.or_else(|| icons::tool(&cmd, 40));
-            let abbr = commands::BUTTON_ABBR.iter().find(|x| x.0 == cmd).map(|x| x.1).unwrap_or("?");
-            let w = 32.0;
-            if x + w > r.right() { break; }
-            let checked = match cmd.as_str() { "cm_BriefView" => ap_mode == Mode::Brief, "cm_FullView" => ap_mode == Mode::Full, "cm_ThumbnailsView" => ap_mode == Mode::Thumbs,
-                "cm_TreeView" => ap_mode == Mode::Tree, "cm_QuickView" => self.quick_view, "cm_ConfigShowHidden" => config::b("show_hidden"), _ => false };
-            let br = Rect::new(x, r.y + 3.0, w, 32.0);
-            let resp = ui.tool_button(br, img.as_ref(), if img.is_some() { "" } else { abbr }, checked, "");
-            ui.tooltip(&resp, Id::new(("btn-tip", i)), &tip);
-            if resp.clicked { chosen = Some(cmd.clone()); }
-            if resp.right_clicked { ui.open_popup_at_mouse(Id::new("btn-menu")); }
-            x += w + 2.0;
-        }
-        let mut edit = false;
-        ui.popup_menu(Id::new("btn-menu"), |m| { if m.item(&tr("Change button bar…"), "") { edit = true; } });
-        if edit { self.dialogs.push(Dialog::settings(5)); }
-        if let Some(c) = chosen { self.run_cmd(ui, &c); }
     }
 
     // ------------------------------------------------------------ panels
@@ -350,7 +306,7 @@ impl PixelApp {
         }
         self.drive_menu(ui, s);
         // tabs
-        let tabs_needed = self.sides[s].tabs.len() > 1 || config::b("show_tabs_always");
+        let tabs_needed = self.sides[s].tabs.len() > 1 || config::b("show_tabs_always") || self.sides[s].tabs.iter().any(|p| !p.title.is_empty());
         if tabs_needed {
             let (tr_, rest) = r.cut_top(rh + 6.0); r = rest;
             let labels: Vec<String> = self.sides[s].tabs.iter().map(|p| p.tab_title()).collect();
@@ -423,7 +379,16 @@ impl PixelApp {
         let cur = self.sides[s].cur().local_dir().unwrap_or_default();
         let below = |d: &util::Drive| cur == d.path || cur.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()));
         if let Some(d) = self.drives.iter().filter(|d| below(d)).max_by_key(|d| d.path.len()) { LAST.with(|l| l.borrow_mut().insert((s, d.path.clone()), cur.clone())); }
-        let target = LAST.with(|l| l.borrow().get(&(s, path.to_string())).cloned()).filter(|p| std::path::Path::new(p).is_dir()).unwrap_or_else(|| path.to_string());
+        // the other panel shows a folder of this drive: go there, and from there to the top of the drive
+        let other = self.sides[1 - s].cur().local_dir().filter(|o| {
+            let below = |d: &util::Drive| *o == d.path || o.starts_with(&format!("{}{}", d.path.trim_end_matches(['/', '\\']), util::sep()));
+            self.drives.iter().filter(|d| below(d)).max_by_key(|d| d.path.len()).is_some_and(|d| d.path == path)
+        });
+        let target = match other {
+            Some(o) if o == cur => path.to_string(),
+            Some(o) => o,
+            None => LAST.with(|l| l.borrow().get(&(s, path.to_string())).cloned()).filter(|p| std::path::Path::new(p).is_dir()).unwrap_or_else(|| path.to_string()),
+        };
         if let Err(e) = self.set_location_checked(s, &target) { self.error(&e); }
         self.focus_list(ui);
     }
@@ -435,6 +400,7 @@ impl PixelApp {
             if m.item(&tr("New tab"), "Ctrl+T") { act = Some("cm_OpenNewTab"); }
             if m.item_ex(&tr("Lock / unlock tab"), "Ctrl+Shift+L", true, Some(locked && !nav)) { act = Some("cm_LockTab"); }
             if m.item_ex(&tr("Lock tab, folder changes allowed"), "", true, Some(locked && nav)) { act = Some("cm_LockTabNav"); }
+            if m.item(&tr("Rename tab…"), "") { act = Some("cm_RenameTab"); }
             m.separator();
             if m.item(&tr("Close tab"), "Ctrl+W") { act = Some("cm_CloseCurrentTab"); }
             if m.item(&tr("Close all other tabs"), "Ctrl+Shift+W") { act = Some("cm_CloseAllTabs"); }
@@ -468,7 +434,8 @@ impl PixelApp {
 
     pub fn add_tab(&mut self, s: usize, loc: &str, activate: bool) -> Result<(), String> {
         let mut p = self.new_panel();
-        p.mode = self.sides[s].cur().mode;
+        let cur = self.sides[s].cur();
+        (p.mode, p.sort_col, p.sort_desc) = (cur.mode, cur.sort_col, cur.sort_desc);
         p.set_location(loc, None, true, false)?;
         let side = &mut self.sides[s];
         side.tabs.insert(side.active + 1, p);
@@ -519,15 +486,18 @@ impl PixelApp {
         if let Some(i) = jump { self.hist_jump(s, i); }
     }
 
-    /// A tab locked with "folder changes allowed" goes back to its folder when it is opened again.
+    /// A locked tab goes back to its folder when it is opened again.
     fn return_to_locked_folder(&mut self, ui: &mut Ui) {
         for s in 0..2 {
             let p = self.sides[s].cur();
             let (id, dir) = (p.id, p.lock_dir.clone());
-            let back = p.locked && p.lock_nav && !dir.is_empty() && dir != p.location();
+            // without "folder changes allowed" it only shows another one while its own cannot be reached
+            let back = p.locked && !dir.is_empty() && dir != p.location() && (p.lock_nav || std::path::Path::new(&dir).is_dir());
+            let nav = p.lock_nav;
             let before = self.sides[s].shown.replace(id);
             if before.is_some_and(|b| b != id) && back {
-                if let Err(e) = self.set_location_checked(s, &dir) { self.error(&e); }
+                let r = if nav { self.set_location_checked(s, &dir) } else { self.sides[s].cur_mut().set_location(&dir, None, true, false) };
+                if let Err(e) = r { self.error(&e); }
                 ui.repaint();
             }
         }
@@ -678,7 +648,9 @@ impl PixelApp {
                     let dragged: Vec<String> = ents.iter().map(|e| e.path.clone()).collect();
                     let src_dir = self.sides[from].cur().location();
                     let tab_target = self.tab_hover.and_then(|(ts, ti)| self.sides[ts].tabs.get(ti)).and_then(|p| p.local_dir()).filter(|d| *d != src_dir);
-                    if self.sides[from].cur().fs.is_local() && let Some(folder) = tab_target {
+                    if self.bar.0.contains(mx, my) {
+                        if self.sides[from].cur().fs.is_local() { let at = self.bar_place(Some((mx, my))); self.add_buttons(dragged, at); }
+                    } else if self.sides[from].cur().fs.is_local() && let Some(folder) = tab_target {
                         // dropped on a tab: into that tab's folder
                         let mv = ui.mods().shift; self.drop_to(dragged, folder, mv);
                     } else if self.sides[from].cur().fs.is_local() && let Some(folder) = self.sides[to].cur().drop_folder(&dragged) {
@@ -735,7 +707,7 @@ impl PixelApp {
         }
         if ui.key(Key::Backspace, none) { if !self.cmdline.is_empty() { self.cmdline.pop(); } else { self.go_up(a); } return; }
         if ui.key(Key::PageUp, ctrl) { self.go_up(a); return; }
-        if ui.key(Key::PageDown, ctrl) { let e = self.ap().current().cloned(); if e.is_some_and(|e| e.is_dir || crate::archive::is_archive_name(&e.name)) { self.open_current(ui); } return; }
+        if ui.key(Key::PageDown, ctrl) { let e = self.ap().current().cloned(); if e.is_some_and(|e| e.is_dir || crate::archive::is_archive_name(&e.name)) { self.look_into_current(ui); } return; }
         if ui.key(Key::Char('\\'), ctrl) || ui.key(Key::Char('/'), ctrl) { self.go_root(a); return; }
         if ui.key(Key::Left, alt) { let i = self.ap().hist_pos; if i > 0 { self.hist_jump(a, i - 1); } return; }
         if ui.key(Key::Right, alt) { let i = self.ap().hist_pos + 1; self.hist_jump(a, i); return; }
@@ -755,7 +727,9 @@ impl PixelApp {
         // Shift+cursor / Ctrl+Shift+cursor marks
         for k in [Key::Up, Key::Down, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
             let cs = Mods { ctrl: true, shift: true, ..none };
-            if ui.key(k, shift) || ui.key(k, cs) {
+            // Shift leaves the row the cursor stops at unmarked, Ctrl+Shift marks it too
+            let all = ui.key(k, cs);
+            if all || ui.key(k, shift) {
                 let p = self.ap_mut();
                 let n = p.entries.len(); if n == 0 { return; }
                 let row = p.table.cursor;
@@ -764,6 +738,7 @@ impl PixelApp {
                 // the same steps as without Shift
                 let page = if p.mode == Mode::Full { p.full_rows.saturating_sub(1).max(1) } else { let n = p.brief_rows * p.brief_cols; if thumbs { n } else { n.saturating_sub(1) }.max(1) };
                 let target = match k { Key::Up => row.saturating_sub(step), Key::Down => row + step, Key::Home => 0, Key::End => n - 1, Key::PageUp => row.saturating_sub(page), _ => row + page }.min(n - 1);
+                if all { for r in row.min(target)..=row.max(target) { p.toggle_mark(r, Some(true)); } p.select_row(target); return; }
                 let st = p.current().filter(|e| !e.is_up()).map(|e| !p.marked.contains(&e.name));
                 let rng: Vec<usize> = if step == 1 && matches!(k, Key::Up | Key::Down) { vec![row] } else if target > row { (row..target).collect() } else { (target + 1..=row).collect() };
                 for r in rng { p.toggle_mark(r, Some(st.unwrap_or(true))); }
@@ -793,7 +768,8 @@ impl PixelApp {
             let p = self.ap_mut();
             if !p.qs_buffer.is_empty() { p.qs_buffer.clear(); return; }
             if p.filter_fn_pat.is_some() { p.clear_quick_filter(); return; }
-            if !self.cmdline.is_empty() { self.cmdline.clear(); }
+            if !p.marked.is_empty() && self.cmdline.is_empty() { self.ap_mut().marked.clear(); }
+            self.cmdline.clear();
             return;
         }
         // letters: quick search (Alt / Ctrl+Alt / letters) or into the command line

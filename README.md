@@ -43,7 +43,7 @@
 
 | | |
 |---|---|
-| **Archives** | Open like folders: zip, tar, 7z, rar, iso, deb and more. Alt+F5 packs, Alt+F9 unpacks |
+| **Archives** | Open like folders: zip, tar, 7z, rar, iso and more; packages such as deb with Ctrl+PgDn. Alt+F5 packs, Alt+F9 unpacks |
 | **Folder sync** | See what is newer, missing or different, then sync it in one go |
 | **Quick view** | Ctrl+Q turns the other panel into a live preview |
 | **Multi-rename** | Masks, counters, dates, find and replace, regex, with live preview and undo |
@@ -234,6 +234,8 @@ Press <kbd>F1</kbd> in the app for the complete list. Every shortcut can be chan
 | <kbd>Alt</kbd>+<kbd>F7</kbd> | Find files | <kbd>Ctrl</kbd>+<kbd>M</kbd> | Multi-rename |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Quick filter | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Folder hotlist |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | New tab | <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close tab |
+| <kbd>Alt</kbd> | Menu bar | <kbd>F5</kbd> / <kbd>F6</kbd> in a path field | Select name, extension, folder |
+| <kbd>Esc</kbd> | Unmark all | <kbd>Ctrl</kbd>+<kbd>PgDn</kbd> | Look into any archive or package |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quick view | <kbd>Ctrl</kbd>+<kbd>U</kbd> | Swap panels |
 | <kbd>Shift</kbd>+<kbd>F2</kbd> | Compare folders | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Network connection |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Terminal here | <kbd>Ctrl</kbd>+<kbd>H</kbd> | Show hidden files |

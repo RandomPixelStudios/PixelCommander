@@ -65,12 +65,19 @@ fn defaults() -> Map<String, Value> {
         "image_strip": false, "image_info": false, "image_enlarge": false, "slideshow_seconds": 5, "start_left": "", "start_right": "", "drive_letters": {},
         "qs_mode_v2": false, "qs_show_dialog": true, "qs_match_begin": true, "qs_match_end": false, "qs_filter": false,
         "qs_kind": "both", "select_all_dirs": true, "select_group_dirs": false, "plusminus_main": true,
-        "internal_image_viewer": true, "language": "", "net_history": [], "select_history": [],
+        "internal_image_viewer": true, "enter_opens_archives": true, "language": "", "net_history": [], "select_history": [],
     });
     match v { Value::Object(m) => m, _ => unreachable!() }
 }
 
-pub struct Config { data: Map<String, Value> }
+/// `dirty`: settings changed since they were read or saved. Only these are written, so that two open windows
+/// do not take each other's changes back (tabs, locks, hotlist).
+pub struct Config { data: Map<String, Value>, dirty: std::collections::HashSet<String> }
+
+fn read_map(p: &std::path::Path) -> Option<Map<String, Value>> {
+    match serde_json::from_str(&std::fs::read_to_string(p).ok()?) { Ok(Value::Object(m)) => Some(m), _ => None }
+}
+fn backup_file() -> PathBuf { config_dir().join("config.json.bak") }
 
 thread_local! { static CFG: RefCell<Config> = RefCell::new(Config::load()); }
 
@@ -97,15 +104,16 @@ impl Config {
     pub fn reload() -> Self { Self::load() }
     fn load() -> Self {
         let mut data = defaults();
-        if let Ok(s) = std::fs::read_to_string(config_file()) {
-            if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&s) { for (k, v) in m { data.insert(k, v); } }
+        if config_file().exists() {
+            // damaged (crash or power failure while saving): the last good one
+            if let Some(m) = read_map(&config_file()).or_else(|| read_map(&backup_file())) { data.extend(m); }
         } else {
             // renamed from SpeedCommander: take over the old settings once
             let old = config_dir().parent().map(|p| p.join("speedcommander").join("config.json"));
             if let Some(Ok(s)) = old.map(std::fs::read_to_string)
                 && let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&s) { for (k, v) in m { data.insert(k, v); } }
         }
-        let mut c = Config { data };
+        let mut c = Config { data, dirty: Default::default() };
         if !c.b("qs_alt_only") { c.set("quicksearch_mode", "alt"); c.set("qs_alt_only", true); }
         if !c.b("qs_tc_dialog") { c.set("qs_show_dialog", true); c.set("qs_tc_dialog", true); }
         if cfg!(windows) {
@@ -126,13 +134,32 @@ impl Config {
     pub fn b(&self, k: &str) -> bool { match self.get(k) { Value::Bool(b) => *b, Value::Number(n) => n.as_i64() != Some(0), Value::String(s) => !s.is_empty(), _ => false } }
     pub fn s(&self, k: &str) -> String { match self.get(k) { Value::String(s) => s.clone(), Value::Null => String::new(), v => v.to_string() } }
     pub fn i(&self, k: &str) -> i64 { self.get(k).as_i64().or_else(|| self.get(k).as_f64().map(|f| f as i64)).unwrap_or(0) }
-    pub fn set(&mut self, k: &str, v: impl Into<Value>) { self.data.insert(k.to_string(), v.into()); }
-    pub fn save(&self) {
+    pub fn set(&mut self, k: &str, v: impl Into<Value>) {
+        let v = v.into();
+        if self.data.get(k) != Some(&v) { self.dirty.insert(k.to_string()); self.data.insert(k.to_string(), v); }
+    }
+    pub fn save(&mut self) {
         let dir = config_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let tmp = dir.join("config.json.tmp");
-        if let Ok(s) = serde_json::to_string_pretty(&Value::Object(self.data.clone()))
-            && std::fs::write(&tmp, s).is_ok() { let _ = std::fs::rename(&tmp, config_file()); }
+        let out = match read_map(&config_file()) {
+            Some(mut disk) => {
+                if self.dirty.is_empty() { return; }
+                for k in &self.dirty { if let Some(v) = self.data.get(k) { disk.insert(k.clone(), v.clone()); } }
+                let _ = std::fs::copy(config_file(), backup_file());
+                disk
+            }
+            None => self.data.clone(),
+        };
+        let tmp = dir.join(format!("config.json.{}.tmp", std::process::id()));
+        let write = |s: String| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(s.as_bytes())?;
+            // on the disk before it replaces the old file, otherwise a power failure can leave an empty one
+            f.sync_all()?; drop(f);
+            std::fs::rename(&tmp, config_file())
+        };
+        if let Ok(s) = serde_json::to_string_pretty(&Value::Object(out)) && write(s).is_ok() { self.dirty.clear(); }
     }
     pub fn push_history(&mut self, k: &str, v: &str, limit: usize) {
         if v.is_empty() { return; }
@@ -156,6 +183,6 @@ pub fn s(k: &str) -> String { with(|c| c.s(k)) }
 pub fn i(k: &str) -> i64 { with(|c| c.i(k)) }
 pub fn get(k: &str) -> Value { with(|c| c.get(k).clone()) }
 pub fn set(k: &str, v: impl Into<Value>) { with_mut(|c| c.set(k, v)) }
-pub fn save() { with(|c| c.save()) }
+pub fn save() { with_mut(|c| c.save()) }
 pub fn push_history(k: &str, v: &str, limit: usize) { with_mut(|c| c.push_history(k, v, limit)) }
 pub fn strings(k: &str) -> Vec<String> { with(|c| c.strings(k)) }

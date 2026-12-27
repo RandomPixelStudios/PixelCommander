@@ -40,8 +40,9 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("cm_OpenDirInNewTab", "Folder in new tab", "Ctrl+Up", "view"), ("cm_OpenDirInNewTabOther", "Folder in new tab (other panel)", "Ctrl+Shift+Up", "view"),
     ("cm_CloseCurrentTab", "Close tab", "Ctrl+W", "view"), ("cm_CloseAllTabs", "Close all other tabs", "Ctrl+Shift+W", "view"),
     ("cm_LockTab", "Lock / unlock tab", "Ctrl+Shift+L", "view"), ("cm_LockTabNav", "Lock tab, folder changes allowed", "", "view"),
+    ("cm_RenameTab", "Rename tab…", "", "view"),
     ("cm_NextTab", "Next tab", "Ctrl+Tab", "view"), ("cm_PrevTab", "Previous tab", "Ctrl+Shift+Tab", "view"),
-    ("cm_Config", "Settings…", "", "config"), ("cm_ConfigHotlist", "Configure hotlist…", "", "config"), ("cm_SaveSettings", "Save settings", "", "config"),
+    ("cm_Config", "Settings…", "", "config"), ("cm_ConfigHotlist", "Configure hotlist…", "", "config"), ("cm_AddToButtonBar", "Add to button bar", "", "config"), ("cm_SaveSettings", "Save settings", "", "config"),
     ("cm_Keyboard", "Keyboard shortcuts", "F1", "help"), ("cm_CheckUpdates", "Check for updates…", "", "help"), ("cm_About", "About PixelCommander", "", "help"),
     ("cm_SwitchPanel", "Switch panel (Tab)", "", ""), ("cm_FocusCmdLine", "Focus command line", "", ""),
 ];

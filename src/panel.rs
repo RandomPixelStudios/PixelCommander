@@ -59,8 +59,10 @@ pub struct Panel {
     pub hist_pos: usize,
     pub locked: bool,
     pub lock_nav: bool,
-    /// Folder a tab with `lock_nav` was locked in: it is shown again when the tab is opened again.
+    /// Folder the tab was locked in: it is shown again when the tab is opened again.
     pub lock_dir: String,
+    /// Name given by the user, empty: the name of the folder.
+    pub title: String,
     pub qs: QuickSearch,
     pub qs_buffer: String,
     pub path_edit: Option<String>,
@@ -92,6 +94,13 @@ pub struct Panel {
     brief_seen: (usize, usize, usize),
 }
 
+/// Short name of a location for a tab.
+fn location_name(loc: &str) -> String {
+    if loc == util::home_str() { return "~".into(); }
+    if let Ok((spec, inner)) = crate::remote::parse_url(loc) { return format!("{}:{}", spec.host, inner.trim_end_matches('/').rsplit('/').next().filter(|x| !x.is_empty()).unwrap_or("/")); }
+    util::basename(loc)
+}
+
 fn mtime_of(p: &str) -> Option<std::time::SystemTime> { std::fs::metadata(p).and_then(|m| m.modified()).ok() }
 
 impl Panel {
@@ -102,7 +111,7 @@ impl Panel {
             Column::new(tr("Date"), wd(3, 130.0)), Column::new(tr("Attr."), wd(4, 90.0))];
         Panel { id: Id::new(("panel", key)), fs: Fs::Local, inner: String::new(), all: vec![], entries: vec![], marked: HashSet::new(), sort_col: COL_NAME,
             sort_desc: false, filter_fn_pat: None, user_filter: UserFilter::All, mode: Mode::Full, table: TableState::default(), history: vec![], hist_pos: 0,
-            locked: false, lock_nav: false, lock_dir: String::new(), qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
+            locked: false, lock_nav: false, lock_dir: String::new(), title: String::new(), qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
             columns, sizes_rx: Vec::new(), sizes_stop: None, tree_entry: None, slow_drive: false, list_rect: Rect::default(), last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
             brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, full_rows: 20, brief_seen: (0, 0, 0) }
     }
@@ -352,14 +361,20 @@ impl Panel {
         extra + &crate::trf!("%s / %s in %d / %d file(s), %d / %d dir(s)", util::human_size(ms), util::human_size(s), mf, f, md, d)
     }
 
+    /// The tab with its lock mark. A locked tab keeps the name of its folder, whatever is shown in it.
     pub fn tab_title(&self) -> String {
-        let t = match &self.fs {
-            Fs::Results(r) => return r.title.clone(),
+        let t = self.tab_name();
+        if self.locked && (!self.title.is_empty() || !matches!(self.fs, Fs::Results(_))) { format!("{}{}", if self.lock_nav { "+ " } else { "* " }, t) } else { t }
+    }
+    pub fn tab_name(&self) -> String {
+        if !self.title.is_empty() { return self.title.clone(); }
+        if self.locked && !self.lock_dir.is_empty() && self.lock_dir != self.location() { return location_name(&self.lock_dir); }
+        match &self.fs {
+            Fs::Results(r) => r.title.clone(),
             Fs::Archive(a) => format!("{}{}", util::basename(&a.archive), if self.inner.is_empty() { String::new() } else { format!("/{}", self.inner) }),
             Fs::Remote(r) => format!("{}:{}", r.spec.host, { let x = self.inner.trim_end_matches('/').rsplit('/').next().unwrap_or(""); if x.is_empty() { "/" } else { x } }),
             Fs::Local => if self.inner == util::home_str() { "~".into() } else { util::basename(&self.inner) },
-        };
-        if self.locked { format!("{}{}", if self.lock_nav { "+ " } else { "* " }, t) } else { t }
+        }
     }
 
     // ------------------------------------------------------------ folder sizes
@@ -508,6 +523,7 @@ impl Panel {
         let pid = self.id.with("path");
         if let Some(mut txt) = self.path_edit.take() {
             if !ui.has_focus(pid) { ui.request_focus(pid); ui.text_edit_select_all(pid, &txt); }
+            crate::dialogs::path_keys(ui, pid, &txt);
             let resp = ui.text_edit(pid, pr, &mut txt);
             if resp.submitted { ev.push(PanelEvent::PathEntered(txt)); }
             else if ui.key(Key::Escape, Mods::NONE) || (resp.lost_focus && !resp.gained_focus) { ev.push(PanelEvent::Focus); }

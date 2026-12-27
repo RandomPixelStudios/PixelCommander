@@ -48,7 +48,7 @@ impl PixelApp {
         match self.ap().fs.clone() {
             Fs::Archive(_) | Fs::Remote(_) => {
                 if e.is_dir { let loc = self.ap().fs.display(&e.path); if let Err(err) = self.set_location_checked(a, &loc) { self.error(&err); } }
-                else { self.with_member(&e, |_, p| { util::open_default(p); }); }
+                else { self.with_member(&e, |app, p| app.open_default(p)); }
             }
             _ => {
                 if e.is_dir { if let Err(err) = self.set_location_checked(a, &e.path) { self.error(&err); } }
@@ -76,14 +76,10 @@ impl PixelApp {
     }
 
     pub fn open_file(&mut self, ui: &mut Ui, path: &str) {
-        if archive::is_archive_name(path) && archive::backend(path).is_some() && (std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) || archive::get(path).is_ok()) {
+        // packages and documents (deb, pkg.tar.zst, docx…) are archives too, but they belong to their program
+        if config::b("enter_opens_archives") && archive::opens_as_folder(path) && archive::backend(path).is_some() && (std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) || archive::get(path).is_ok()) {
             let a = self.active;
             if self.set_location_checked(a, path).is_ok() { return; }
-        }
-        if crate::icons::is_image(path) && config::b("internal_image_viewer") {
-            let sib = self.siblings();
-            self.win.open_image(path, sib);
-            return;
         }
         if util::is_executable_file(path) {
             let p = path.to_string();
@@ -93,7 +89,19 @@ impl PixelApp {
             return;
         }
         let _ = ui;
-        util::open_default(path);
+        self.open_default(path);
+    }
+    /// Open with the program of the system; if there is none, the user is asked for one.
+    pub fn open_default(&mut self, path: &str) {
+        let (tx, w, p) = (self.open_failed.0.clone(), self.waker.clone(), path.to_string());
+        util::open_default_or(path, move || { let _ = tx.send(p); w.wake(); });
+    }
+    /// Show a folder or what is inside an archive, whatever Enter does with it.
+    pub fn look_into_current(&mut self, ui: &mut Ui) {
+        let Some(e) = self.ap().current().cloned() else { return };
+        if e.is_dir || !self.ap().fs.is_local() { self.open_current(ui); return; }
+        let a = self.active;
+        if let Err(m) = self.set_location_checked(a, &e.path) { self.error(&m); }
     }
 
     fn siblings(&self) -> Vec<String> { self.ap().entries.iter().filter(|x| !x.is_dir && !x.path.is_empty()).map(|x| x.path.clone()).collect() }
@@ -147,10 +155,11 @@ impl PixelApp {
         let e = self.ap().current().cloned();
         let local = self.ap().fs.is_local();
         let mut act: Option<&str> = None;
-        let mut open = false;
+        let (mut open, mut inside) = (false, false);
         ui.popup_menu(Id::new("ctx-menu"), |m| {
             if let Some(e) = e.as_ref().filter(|e| !e.is_up()) {
                 if m.item(&tr("Open"), "Enter") { open = true; }
+                if local && !e.is_dir && archive::is_archive_name(&e.name) && m.item(&tr("Show contents"), "Ctrl+PgDown") { inside = true; }
                 if local && !e.is_dir && m.item(&tr("Open with…"), "") { act = Some("cm_OpenWith"); }
                 m.separator();
                 if m.item(&tr("View (Lister, read-only)"), "F3") { act = Some("cm_View"); }
@@ -171,6 +180,7 @@ impl PixelApp {
                 m.separator();
                 if m.item(&tr("Names with path to clipboard"), "Ctrl+Shift+C") { act = Some("cm_CopyFullNamesToClip"); }
             }
+            if local && e.as_ref().is_some_and(|e| !e.is_up()) && m.item(&tr("Add to button bar"), "") { act = Some("cm_AddToButtonBar"); }
             if m.item(&tr("Create folder"), "F7") { act = Some("cm_MkDir"); }
             if m.item(&tr("Edit new file"), "Shift+F4") { act = Some("cm_EditNewFile"); }
             if m.item(&tr("Open terminal here"), "Ctrl+Shift+T") { act = Some("cm_OpenTerminal"); }
@@ -178,6 +188,7 @@ impl PixelApp {
             if m.item(&tr("Properties…"), "Alt+Enter") { act = Some("cm_Properties"); }
         });
         if open { self.open_current(ui); }
+        if inside { self.look_into_current(ui); }
         if let Some(a) = act { self.run_cmd(ui, a); }
     }
 
@@ -188,7 +199,7 @@ impl PixelApp {
         macro_rules! nav { ($e:expr) => { if let Err(e) = $e { self.error(&e); } }; }
         match cmd {
             "cm_View" => self.cmd_view(),
-            "cm_ViewExternal" => { if let Some(e) = self.ap().current().filter(|e| !e.is_up() && self.ap().fs.is_local()) { util::open_default(&e.path); } }
+            "cm_ViewExternal" => { if let Some(e) = self.ap().current().filter(|e| !e.is_up() && self.ap().fs.is_local()) { let p = e.path.clone(); self.open_default(&p); } }
             "cm_ImageView" => {
                 let Some(e) = self.ap().current().cloned().filter(|e| !e.is_up() && !e.is_dir) else { return };
                 if self.ap().fs.is_local() { let s = self.siblings(); self.win.open_image(&e.path, s); }
@@ -405,12 +416,26 @@ impl PixelApp {
             }
             "cm_CloseCurrentTab" => { let i = self.sides[a].active; self.close_tab(a, i, false); }
             "cm_CloseAllTabs" => { let keep = self.sides[a].active; let side = &mut self.sides[a]; let mut i = 0; let mut k = keep; side.tabs.retain(|p| { let r = i == keep || p.locked; if !r && i < keep { k -= 1; } i += 1; r }); side.active = k; }
-            "cm_LockTab" => { let p = self.ap_mut(); if p.locked && !p.lock_nav { p.locked = false; } else { p.locked = true; p.lock_nav = false; } p.lock_dir.clear(); }
+            "cm_LockTab" => { let p = self.ap_mut(); if p.locked && !p.lock_nav { p.locked = false; } else { p.locked = true; p.lock_nav = false; } p.lock_dir = if p.locked && !matches!(p.fs, Fs::Results(_)) { p.location() } else { String::new() }; }
             "cm_LockTabNav" => { let p = self.ap_mut(); if p.locked && p.lock_nav { p.locked = false; p.lock_nav = false; p.lock_dir.clear(); } else { p.locked = true; p.lock_nav = true; p.lock_dir = if matches!(p.fs, Fs::Results(_)) { String::new() } else { p.location() }; } }
+            "cm_RenameTab" => {
+                let p = self.ap();
+                let (id, old) = (p.id, p.tab_name());
+                self.dialogs.push(Dialog::input(&tr("Rename tab"), &tr("Name of the tab (empty = name of the folder):"), &old.clone(), "", move |app, _ui, name| {
+                    if name == old { return; }
+                    if let Some(p) = app.sides.iter_mut().flat_map(|s| s.tabs.iter_mut()).find(|p| p.id == id) { p.title = name.trim().to_string(); }
+                }));
+            }
             "cm_NextTab" => { let s = &mut self.sides[a]; s.active = (s.active + 1) % s.tabs.len(); }
             "cm_PrevTab" => { let s = &mut self.sides[a]; s.active = (s.active + s.tabs.len() - 1) % s.tabs.len(); }
             // ---- configuration / help
             "cm_Config" => self.dialogs.push(Dialog::settings(0)),
+            "cm_AddToButtonBar" => {
+                let sel = if self.ap().fs.is_local() { self.ap().selected_paths() } else { vec![] };
+                if sel.is_empty() { return; }
+                self.add_buttons(sel, usize::MAX);
+                config::set("show_buttonbar", true); config::save();
+            }
             "cm_SaveSettings" => self.save_state(),
             "pc_SetupWizard" => self.dialogs.push(Dialog::setup_wizard()),
             "cm_Keyboard" => self.dialogs.push(Dialog::keyboard()),
@@ -418,6 +443,9 @@ impl PixelApp {
             "cm_About" => self.dialogs.push(Dialog::about()),
             "cm_SwitchPanel" => self.active = 1 - self.active,
             "cm_FocusCmdLine" => self.cmd_focus = true,
+            // own buttons: a folder, a document
+            _ if cmd.starts_with("cd ") => { if let Some(p) = crate::buttonbar::cd_target(cmd) { nav!(self.set_location_checked(a, &p)); self.focus_list(ui); } }
+            _ if !cmd.starts_with("cm_") && let Some(p) = crate::buttonbar::document(cmd) => self.open_default(&p),
             // own buttons: any program, %s is the file under the cursor
             _ if !cmd.starts_with("cm_") && !cmd.starts_with("pc_") => {
                 let file = self.ap().current().filter(|e| !e.is_up() && self.ap().fs.is_local()).map(|e| e.path.clone());

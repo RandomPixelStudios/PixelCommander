@@ -10,6 +10,17 @@ pub const PACK_FORMATS: &[&str] = &["zip", "tar", "tar.gz", "tar.bz2", "tar.xz",
 
 pub fn is_archive_name(name: &str) -> bool { let n = name.to_lowercase(); ARCHIVE_EXT.iter().any(|e| n.ends_with(e)) }
 
+/// Packages and documents that are archives inside: Enter gives them to the program of the system (installer, office…),
+/// Ctrl+PgDown looks into them.
+const PACKAGE_EXT: &[&str] = &[".deb", ".rpm", ".apk", ".jar", ".war", ".epub", ".odt", ".ods", ".docx", ".xlsx", ".cbz", ".cbr"];
+
+/// Does Enter open this archive like a folder?
+pub fn opens_as_folder(name: &str) -> bool {
+    let n = name.to_lowercase();
+    // Arch Linux: name.pkg.tar.zst
+    is_archive_name(&n) && !n.contains(".pkg.tar") && !PACKAGE_EXT.iter().any(|e| n.ends_with(e))
+}
+
 pub fn sevenzip() -> Option<String> {
     for c in ["7z", "7zz", "7za", "7zr"] { if let Some(p) = config::which(c) { return Some(p.to_string_lossy().into_owned()); } }
     if cfg!(windows) {

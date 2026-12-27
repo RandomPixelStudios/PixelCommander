@@ -516,6 +516,8 @@ pub mod launched {
 pub fn spawn_detached(args: &[String], _cwd: Option<&str>) -> Result<(), String> { if args.is_empty() { return Err("empty command".into()); } launched::add(args.join("|")); Ok(()) }
 #[cfg(test)]
 pub fn open_default(path: &str) -> bool { launched::add(format!("open|{path}")); true }
+#[cfg(test)]
+pub fn open_default_or(path: &str, failed: impl FnOnce() + Send + 'static) { if path.ends_with(".unknown") { failed(); } else { open_default(path); } }
 
 /// Start a program detached from PixelCommander.
 #[cfg(not(test))]
@@ -530,6 +532,44 @@ pub fn spawn_detached(args: &[String], cwd: Option<&str>) -> Result<(), String> 
 
 #[cfg(not(test))]
 pub fn open_default(path: &str) -> bool { open::that_detached(path).is_ok() }
+
+/// Open with the program of the system. `failed` is called (on another thread) if there is none for this file.
+#[cfg(not(test))]
+pub fn open_default_or(path: &str, failed: impl FnOnce() + Send + 'static) {
+    #[cfg(windows)]
+    if !open_default(path) { failed(); }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let cmds = open::commands(path);
+        std::thread::spawn(move || {
+            for mut c in cmds {
+                let t = std::time::Instant::now();
+                match c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).status() {
+                    // some of them stay until the program is closed: an error after a while is one of the program
+                    Ok(s) if s.success() || t.elapsed().as_secs() >= 5 => return,
+                    _ => {}
+                }
+            }
+            failed();
+        });
+    }
+}
+
+/// The main section of a .desktop file.
+pub fn desktop_entry(text: &str) -> std::collections::HashMap<String, String> {
+    let (mut info, mut main) = (std::collections::HashMap::new(), false);
+    for l in text.lines().map(str::trim) {
+        if l.starts_with('[') { main = l == "[Desktop Entry]"; }
+        else if main && let Some((k, v)) = l.split_once('=') { info.entry(k.trim().to_string()).or_insert(v.trim().to_string()); }
+    }
+    info
+}
+/// Where the menu entries of programs are.
+pub fn desktop_dirs(home: &str) -> [String; 5] {
+    [format!("{home}/.local/share/applications"), "/usr/share/applications".into(), "/usr/local/share/applications".into(),
+        "/var/lib/flatpak/exports/share/applications".into(), format!("{home}/.local/share/flatpak/exports/share/applications")]
+}
 
 /// Split a Windows command: quotes keep words together, a backslash is an ordinary character. A program path with
 /// spaces also works without quotes if the file exists ("C:\\Program Files\\X\\x.exe -a").
@@ -693,6 +733,7 @@ pub fn run_capture(args: &[&str], cwd: Option<&str>) -> Result<std::process::Out
 
 /// Mime type guess by extension (for "Open with" matching).
 pub fn mime_for(path: &str) -> String {
+    if path.to_lowercase().contains(".pkg.tar") { return "application/x-alpm-package".into(); }
     let ext = split_ext(&basename(path), false).1.to_lowercase();
     let m = match ext.as_str() {
         "txt" | "log" | "md" | "ini" | "conf" | "cfg" => "text/plain", "html" | "htm" => "text/html", "css" => "text/css",
@@ -703,6 +744,7 @@ pub fn mime_for(path: &str) -> String {
         "mp3" => "audio/mpeg", "ogg" => "audio/ogg", "flac" => "audio/flac", "wav" => "audio/x-wav",
         "mp4" => "video/mp4", "mkv" => "video/x-matroska", "webm" => "video/webm", "avi" => "video/x-msvideo",
         "zip" => "application/zip", "tar" => "application/x-tar", "gz" => "application/gzip", "7z" => "application/x-7z-compressed",
+        "deb" => "application/vnd.debian.binary-package", "rpm" => "application/x-rpm", "iso" => "application/vnd.efi.iso", "appimage" => "application/vnd.appimage",
         "rar" => "application/vnd.rar", "odt" => "application/vnd.oasis.opendocument.text", "ods" => "application/vnd.oasis.opendocument.spreadsheet",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

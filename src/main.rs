@@ -3,6 +3,7 @@
 //! PixelCommander – fast two-panel file manager, built on pixelui.
 mod app;
 mod archive;
+mod buttonbar;
 mod clip;
 mod cmds;
 mod commands;
@@ -14,6 +15,7 @@ mod icon_data;
 mod icons;
 mod imageview;
 mod lister;
+mod menu;
 mod panel;
 mod remote;
 mod settings;
@@ -29,7 +31,7 @@ mod gui_tests;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
-    if std::env::args().any(|a| a == "--version") { println!("PixelCommander {}", env!("CARGO_PKG_VERSION")); return; }
+    if std::env::args().any(|a| a == "--version") { println!("PixelCommander {} ({})", env!("CARGO_PKG_VERSION"), env!("PC_RELEASE_DATE")); return; }
     #[cfg(windows)]
     {
         // No "There is no disk in the drive" message boxes when a panel or the drive bar touches an empty drive.

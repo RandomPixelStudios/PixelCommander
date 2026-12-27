@@ -158,7 +158,7 @@ fn locked_tab_returns_to_its_folder() {
     g.key("Ctrl+Tab"); g.frame(); assert_eq!(here(&g), sub);
     // with the mouse
     g.select("deep"); g.key("Enter"); g.frame(); assert!(g.click("other")); g.frame(); assert_eq!(here(&g), other);
-    assert!(g.click("+ deep")); g.frame(); assert_eq!(here(&g), sub);
+    assert!(!g.shows("+ deep"), "the tab keeps the name of its folder"); assert!(g.click("+ sub")); g.frame(); assert_eq!(here(&g), sub);
     // it is saved together with the folder
     g.select("deep"); g.key("Enter");
     let t = &g.app.tabs_state()[0]["tabs"][1];
@@ -609,7 +609,10 @@ fn menus_help_and_settings() {
     // the context menu by mouse and by key
     g.select("a"); let (x, y) = g.find("a").unwrap(); g.right_click_at(x, y); assert!(g.shows("Properties…")); g.key("Esc"); g.key("Menu"); g.key("Down"); g.key("Esc"); assert!(!g.shows("Properties…"));
     // hotlist
-    g.key("Ctrl+D"); g.click("Add current folder"); assert_eq!(config::get("hotlist").as_array().unwrap().len(), 1);
+    g.key("Ctrl+D"); g.click("Add current folder"); assert_eq!((g.title().as_str(), config::get("hotlist").as_array().unwrap().len()), ("Add to hotlist", 0));
+    g.key("Esc"); assert!(config::get("hotlist").as_array().unwrap().is_empty());
+    let l = g.p("l"); g.key("Ctrl+D"); g.click("Add current folder"); g.key("Enter"); g.key("Ctrl+D"); g.click("Add current folder"); g.type_text("mine"); g.key("Enter");
+    assert_eq!(config::get("hotlist"), serde_json::json!([["l", l], ["mine", l]]));
     g.key("Ctrl+D"); g.click("Edit path…"); let r = g.p("r"); g.key("Ctrl+A"); g.type_text(&r); g.key("Enter"); assert_eq!(g.here(), r);
     g.key("Alt+F1"); assert!(g.app.active == 0); g.key("Esc"); g.key("Alt+F2"); assert!(g.app.active == 1); g.key("Esc");
     g.cmd("cm_SaveSettings"); assert!(config::config_file().exists());
@@ -800,4 +803,161 @@ fn speed() {
     g.select("00a"); many(&mut g, "Editor 3 MB", 1, |g| g.key("F4")); g.focus_window("Editor"); many(&mut g, "Editor letter", 10, |g| g.type_text("x")); 
     g.close_window(); g.app.dialogs.clear(); g.focus_window("");
     let t = Instant::now(); let c = crate::windows::compare_files(&g.p("l/00a"), &g.p("r/00b")); assert!(c.1 > 0); println!("{:8.2} ms  compare very different files", ms(t, 1));
+}
+
+// ------------------------------------------------------------ wishes of users
+
+/// The program started again with the settings saved so far.
+fn restart(args: &[String]) -> Headless<PixelApp> { config::with_mut(|c| *c = config::Config::reload()); Headless::new(PixelApp::new(pixelui::Waker::dummy(), args), 1150.0, 740.0) }
+
+#[test]
+fn escape_unmarks_and_ctrl_shift_marks_the_cursor_too() {
+    let mut g = Gui::new("esc", &[("l/a", ""), ("l/b", ""), ("l/c", ""), ("l/d", "")]);
+    g.select("a"); g.key("Ctrl+Shift+Down"); assert_eq!((g.marked(), g.cur()), (vec!["a".to_string(), "b".into()], "b".into()));
+    g.key("Ctrl+Shift+Down"); assert_eq!(g.marked(), ["a", "b", "c"]);
+    // what is typed goes first
+    g.app.cmdline = "x".into(); g.key("Esc"); assert_eq!((g.marked().len(), g.app.cmdline.as_str()), (3, ""));
+    g.key("Esc"); assert!(g.marked().is_empty());
+    g.key("Home"); g.key("Ctrl+Shift+End"); assert_eq!(g.marked(), ["a", "b", "c", "d"]); g.key("Esc");
+    g.select("a"); g.key("Shift+Down"); assert_eq!((g.marked(), g.cur()), (vec!["a".to_string()], "b".into()));
+}
+
+#[test]
+fn tabs_can_be_renamed() {
+    let mut g = Gui::new("tabname", &[("l/sub/deep/x", ""), ("l/other/", "")]);
+    g.key("Ctrl+T"); g.select("sub"); g.key("Enter");
+    let (x, y) = g.texts().iter().filter(|t| t.0 == "sub").min_by(|a, b| a.1.y.total_cmp(&b.1.y)).unwrap().1.center();
+    g.right_click_at(x, y); assert!(g.click("Rename tab…")); g.key("Ctrl+A"); g.type_text("Work"); g.key("Enter");
+    assert!(g.shows("Work")); g.select("deep"); g.key("Enter"); assert!(g.shows("Work"));
+    g.cmd("cm_LockTabNav"); assert!(g.shows("+ Work"));
+    g.app.save_state();
+    let h = restart(&[]); assert!(h.shows("+ Work")); drop(h);
+    // no name: the folder again
+    g.cmd("cm_LockTabNav"); g.cmd("cm_RenameTab"); g.key("Ctrl+A"); g.key("Del"); g.key("Enter"); assert!(!g.shows("Work")); assert_eq!(g.app.ap().tab_title(), "deep");
+}
+
+#[test]
+fn a_tab_with_changed_folder_keeps_the_name_of_the_locked_one() {
+    let mut g = Gui::new("tablock", &[("l/sub/deep/x", ""), ("l/other/", "")]);
+    g.key("Ctrl+T"); g.select("sub"); g.key("Enter"); g.cmd("cm_LockTabNav"); g.select("deep"); g.key("Enter");
+    assert_eq!((g.here(), g.app.ap().tab_title()), (g.p("l/sub/deep"), "+ sub".into()));
+    g.key("Ctrl+Tab"); g.frame(); assert!(g.shows("+ sub"));
+    g.key("Ctrl+Tab"); g.frame(); assert_eq!(g.here(), g.p("l/sub"));
+}
+
+#[test]
+fn locked_tabs_and_sorting_survive_every_start() {
+    let mut g = Gui::new("restart", &[("l/usb/a", ""), ("l/two/", ""), ("n/", "")]);
+    let (usb, two, n) = (g.p("l/usb"), g.p("l/two"), g.p("n"));
+    g.app.add_tab(0, &two, true).unwrap(); g.app.add_tab(0, &usb, true).unwrap(); g.cmd("cm_LockTab"); g.key("Ctrl+F5"); g.cmd("cm_ReverseOrder"); g.key("Ctrl+Shift+Tab");
+    g.key("Ctrl+F6"); assert_eq!(g.here(), two);
+    g.app.save_state();
+    let tabs = |h: &Headless<PixelApp>| h.app.sides[0].tabs.iter().map(|t| (util::basename(&t.inner), t.locked, t.sort_col, t.sort_desc)).collect::<Vec<_>>();
+    let t = |n: &str, l: bool, c: usize, d: bool| (n.to_string(), l, c, d);
+    let h = restart(&[]); assert_eq!(tabs(&h), [t("l", false, 0, false), t("two", false, 2, false), t("usb", true, 3, true)]); drop(h);
+    // started with a folder, or with a start folder: the locked tab is still there, the new one is sorted as before
+    let mut h = restart(&[n.clone()]); assert_eq!(tabs(&h), [t("usb", true, 3, true), t("n", false, 2, false)]); assert_eq!(h.app.sides[0].active, 1);
+    h.app.save_state(); drop(h);
+    let h = restart(&[]); assert_eq!(tabs(&h).len(), 3, "only looking does not change the saved tabs"); drop(h);
+    config::set("start_left", n.as_str()); config::save(); let h = restart(&[]); assert_eq!(tabs(&h)[0], t("usb", true, 3, true)); drop(h); config::set("start_left", ""); config::save();
+    // its drive is not there at one start
+    fs::rename(&usb, g.p("away")).unwrap();
+    let mut h = restart(&[]); assert_eq!(h.app.sides[0].tabs[2].tab_title(), "* usb"); h.app.add_tab(0, &n, true).unwrap(); h.app.save_state(); drop(h);
+    fs::rename(g.p("away"), &usb).unwrap();
+    let h = restart(&[]); assert!(h.app.sides[0].tabs.iter().any(|t| t.locked && t.inner == usb));
+}
+
+#[test]
+fn two_windows_keep_each_others_changes() {
+    let mut g = Gui::new("twowin", &[("l/a", "")]);
+    g.app.save_state();
+    // the other window locks a tab and adds to the hotlist
+    let f = config::config_file(); let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+    v["left"] = serde_json::json!({"tabs": [{"location": "/", "locked": true}], "active": 0}); v["hotlist"] = serde_json::json!([["x", "/"]]);
+    fs::write(&f, v.to_string()).unwrap();
+    g.app.splitter = 0.4; g.app.save_state();
+    let read = || serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&f).unwrap()).unwrap();
+    assert_eq!((&read()["left"], &read()["hotlist"]), (&v["left"], &v["hotlist"])); assert!((read()["splitter"].as_f64().unwrap() - 0.4).abs() < 1e-3);
+    // a damaged file: the last good one is used
+    fs::write(&f, "").unwrap(); assert_eq!(config::Config::reload().get("hotlist"), &v["hotlist"]);
+}
+
+#[test]
+fn packages_and_pictures_open_with_the_system() {
+    let mut g = Gui::new("deb", &[("l/a.zip", EMPTY_ZIP), ("l/p.deb", EMPTY_ZIP), ("l/q.pkg.tar.zst", EMPTY_ZIP), ("l/r.docx", EMPTY_ZIP), ("l/s.png", "x"), ("l/t.unknown", "x")]);
+    launched::take();
+    for f in ["p.deb", "q.pkg.tar.zst", "r.docx", "s.png"] { g.select(f); g.key("Enter"); assert_eq!((launched::take(), g.here()), (vec![format!("open|{}", g.p(&format!("l/{f}")))], g.p("l")), "{f}"); }
+    let (x, y) = g.find("p").unwrap(); g.double_click_at(x, y); assert_eq!(launched::take().len(), 1);
+    g.select("p.deb"); g.key("Ctrl+PgDown"); assert!(g.app.ap().location().ends_with("p.deb"), "{}", g.message()); g.key("Backspace"); assert_eq!(g.cur(), "p.deb");
+    g.select("a.zip"); g.key("Enter"); assert!(g.app.ap().location().ends_with("a.zip")); g.key("Backspace");
+    config::set("enter_opens_archives", false); g.key("Enter"); assert_eq!(launched::take(), [format!("open|{}", g.p("l/a.zip"))]);
+    // no program for it
+    g.select("t.unknown"); g.key("Enter"); g.frame(); assert!(g.shows("Choose a program?")); g.key("Enter"); assert_eq!(g.title(), "Open with"); g.done();
+}
+
+#[test]
+fn alt_opens_the_menu() {
+    use pixelui::Mods;
+    let mut g = Gui::new("alt", &[("l/a", ""), ("l/b", "")]);
+    let tap = |g: &mut Gui| { g.set_mods(Mods::ALT); g.frame(); g.set_mods(Mods::NONE); g.frame(); g.frame(); };
+    tap(&mut g); g.key("Down"); assert!(g.shows("Multi-rename…")); g.key("Right"); assert!(g.shows("Mark group…") && !g.shows("Multi-rename…")); g.key("Left"); assert!(g.shows("Multi-rename…"));
+    // Esc: first the menu, then the bar
+    g.key("Esc"); assert!(!g.shows("Multi-rename…")); g.key("Right"); g.key("Enter"); assert!(g.shows("Mark group…")); g.key("Esc"); g.key("Esc");
+    g.select("a"); g.key("Down"); assert_eq!(g.cur(), "b", "the keys belong to the list again");
+    // the underlined letter; nothing arrives in the command line
+    tap(&mut g); g.key("h"); assert!(g.shows("Check for updates…")); g.key("Down"); g.key("Enter"); assert_eq!((g.title().as_str(), g.app.cmdline.as_str()), ("Keyboard shortcuts", "")); g.done();
+    // twice: closed again
+    tap(&mut g); tap(&mut g); g.key("Up"); assert_eq!(g.cur(), "a");
+    // Alt as part of a combination
+    g.set_mods(Mods::ALT); g.frame(); g.queue_key("Alt+Down", None); g.frame(); g.frame(); g.key("Esc"); g.frame(); g.key("Down"); assert_eq!(g.cur(), "b");
+    g.key("Alt+a"); g.key("Esc"); g.key("Down"); assert_eq!(g.cur(), "b");
+}
+
+#[test]
+fn f5_selects_the_parts_of_a_path() {
+    let mut g = Gui::new("f5", &[("l/a.tar.txt", "1")]);
+    // replacing the selected part shows what was selected
+    let r = g.p("r");
+    for (n, want) in [(1, format!("{r}/X.txt")), (2, format!("{r}/X")), (3, "X".into()), (4, "X/a.tar.txt".into()), (5, format!("{r}/X.txt"))] {
+        for key in ["F5", "F6"] {
+            g.select("a.tar.txt"); g.key("F5"); for _ in 0..n { g.key(key); } g.type_text("X");
+            match &g.app.dialogs.last().unwrap().kind { crate::dialogs::Kind::Copy { target, .. } => assert_eq!(*target, want, "{n} × {key}"), _ => panic!() }
+            g.done();
+        }
+    }
+}
+
+#[test]
+fn drive_button_follows_the_other_panel() {
+    let mut g = Gui::new("drv2", &[("m/a/x/y/", ""), ("m/b/z/", "")]);
+    let d = |p: String| util::Drive { label: format!("drive {}", util::basename(&p)), path: p, icon: "drive-harddisk", letter: String::new() };
+    g.app.drives = vec![d(g.p("m/a")), d(g.p("m/b"))];
+    let (a, y) = (g.p("m/a"), g.p("m/a/x/y")); g.app.sides[0].cur_mut().set_location(&y, None, true, false).unwrap(); g.app.active = 1; g.frame();
+    let click = |g: &mut Gui, l: &str| { let (x, y) = g.texts().iter().filter(|t| t.0 == l).max_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap().1.center(); g.click_at(x, y); };
+    click(&mut g, "drive a"); assert_eq!(g.side(1), y); click(&mut g, "drive a"); assert_eq!(g.side(1), a);
+    click(&mut g, "drive b"); assert_eq!(g.side(1), g.p("m/b"));
+}
+
+#[test]
+fn own_buttons_for_folders_and_programs() {
+    let mut g = Gui::with("ownbtn", &[("l/my dir/f", ""), ("l/tool.AppImage", "x"), ("l/doc.txt", "")], || config::set("buttons", serde_json::json!([])));
+    let bar = |i: usize| (24.0 + 34.0 * i as f32, 53.0);
+    // dragged onto the bar
+    let from = g.find("my dir").unwrap(); g.drag(from, (600.0, 53.0)); assert!(g.app.dialogs.is_empty()); assert_eq!(crate::buttonbar::load().len(), 1);
+    g.click_at(bar(0).0, bar(0).1); assert_eq!(g.here(), g.p("l/my dir")); g.key("Backspace");
+    g.select("tool.AppImage"); g.key("Menu"); assert!(g.click("Add to button bar")); launched::take(); g.click_at(bar(1).0, bar(1).1); assert_eq!(launched::take(), [g.p("l/tool.AppImage")]);
+    g.move_mouse(900.0, 53.0); let p = PathBuf::from(g.p("l/doc.txt")); g.drop_files(vec![p]); g.click_at(bar(2).0, bar(2).1); assert_eq!(launched::take(), [format!("open|{}", g.p("l/doc.txt"))]);
+    // another icon
+    picture(&g.p("l/red.png"), 40, 40, [255, 0, 0]);
+    g.right_click_at(bar(1).0, bar(1).1); assert!(g.click("Change button…")); assert!(g.click("empty = automatic")); let i = g.p("l/red.png"); g.type_text(&i); g.key("Enter");
+    assert_eq!((crate::buttonbar::load()[1].1.clone(), g.app.dialogs.len()), (i, 0)); g.move_mouse(600.0, 500.0); g.frame();
+    let (w, _, px) = g.paint(); let q = (53 * w as usize + bar(1).0 as usize) * 4; assert!(px[q] > 200 && px[q + 1] < 60, "the chosen icon is drawn");
+    g.right_click_at(bar(0).0, bar(0).1); g.click("Remove button"); assert_eq!(crate::buttonbar::load().len(), 2);
+    g.right_click_at(700.0, 53.0); assert!(g.click("New button…")); g.type_text("gimp %s"); g.key("Enter"); assert_eq!(crate::buttonbar::load()[2].0, "gimp %s");
+}
+
+#[test]
+fn about_shows_the_release_date() {
+    let mut g = Gui::new("about", &[]);
+    g.cmd("cm_About"); assert!(g.shows(&format!("{}  (released on 20", env!("CARGO_PKG_VERSION"))));
 }

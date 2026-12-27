@@ -2,7 +2,7 @@
 use crate::{config, dialogs::{check, list_keys, row}, i18n::{self, tr}, util};
 use pixelui::*;
 
-pub struct Settings { tab: usize, buttons: Vec<(String, String, String)>, btn_st: TableState, btn_cmd: String, btn_tip: String, hk_st: TableState, hk_edit: String,
+pub struct Settings { tab: usize, buttons: Vec<(String, String, String)>, btn_st: TableState, btn_cmd: String, btn_icon: String, btn_tip: String, hk_st: TableState, hk_edit: String,
     drv_st: TableState, drv_letter: String, colors: [String; 5], snapshot: serde_json::Value }
 
 const TABS: [&str; 10] = ["Appearance", "Operation", "Quick search", "Mark", "Programs", "Colors", "Start", "Drives", "Button bar", "Shortcuts"];
@@ -10,10 +10,10 @@ const TABS: [&str; 10] = ["Appearance", "Operation", "Quick search", "Mark", "Pr
 impl Settings {
     pub fn new(tab: usize) -> Self {
         let tab = if tab == 5 { 8 } else { tab };
-        let buttons = config::get("buttons").as_array().map(|a| a.iter().filter_map(|b| { let v = b.as_array()?; Some((v.first()?.as_str()?.to_string(), v.get(1).and_then(|x| x.as_str()).unwrap_or("").to_string(), v.get(2).and_then(|x| x.as_str()).unwrap_or("").to_string())) }).collect()).unwrap_or_default();
+        let buttons = crate::buttonbar::load();
         let colors = ["color_mark", "color_text", "color_bg", "color_cursor", "color_cursor_text"].map(config::s);
         let snapshot = serde_json::json!(["show_hidden"].iter().map(|k| config::get(k)).collect::<Vec<_>>());
-        Settings { tab, buttons, btn_st: TableState::default(), btn_cmd: String::new(), btn_tip: String::new(), hk_st: TableState::default(), hk_edit: crate::commands::shortcut(crate::commands::COMMANDS[0].0),
+        Settings { tab, buttons, btn_st: TableState::default(), btn_cmd: String::new(), btn_icon: String::new(), btn_tip: String::new(), hk_st: TableState::default(), hk_edit: crate::commands::shortcut(crate::commands::COMMANDS[0].0),
             drv_st: TableState::default(), drv_letter: String::new(), colors, snapshot }
     }
 
@@ -71,7 +71,8 @@ impl Settings {
             }
             1 => {
                 for (k, t) in [("confirm_delete", "Confirm delete"), ("use_trash", "Delete to trash (F8/Del); Shift+Del deletes permanently"), ("confirm_drop", "Confirm drag & drop"),
-                    ("confirm_exit", "Confirm exit"), ("check_updates_on_start", "Check for updates at startup"), ("dblclick_up", "Double-click on empty space = parent folder")] { b(ui, k, t); }
+                    ("confirm_exit", "Confirm exit"), ("check_updates_on_start", "Check for updates at startup"), ("dblclick_up", "Double-click on empty space = parent folder"),
+                    ("enter_opens_archives", "Enter opens archives (zip, tar, 7z, rar…) like folders, otherwise with the system program")] { b(ui, k, t); }
             }
             2 => {
                 choice(ui, "quicksearch_mode", "Start quick search with:", &[("ctrlalt", "Ctrl+Alt+letters"), ("alt", "Alt+letters"), ("letters", "Letters only"), ("letters_dialog", "Letters with search dialog"), ("off", "Disabled (letters → command line)")]);
@@ -159,7 +160,7 @@ impl Settings {
         let l = [tr("OK"), tr("Cancel")];
         match ui.dialog_buttons(bot, &[&l[0], &l[1]]) {
             Some(0) => {
-                config::set("buttons", serde_json::Value::Array(self.buttons.iter().map(|(c, i, t)| serde_json::json!([c, i, t])).collect()));
+                crate::buttonbar::store(&self.buttons);
                 config::save(); Some(true)
             }
             Some(_) => { config::with_mut(|c| *c = crate::config::Config::reload()); Some(false) }
@@ -169,19 +170,19 @@ impl Settings {
 
     fn draw_buttons_tab(&mut self, ui: &mut Ui) {
         let rh = ui.row_height();
-        let (form, list_area) = ui.rect.cut_bottom(rh * 3.0 + 30.0);
+        let (form, list_area) = ui.rect.cut_bottom(rh * 4.0 + 38.0);
         let (side, list) = list_area.cut_right(150.0);
         let labels: Vec<String> = self.buttons.iter().map(|(c, _, t)| if c == "-" { tr("--- Separator ---") } else { if t.is_empty() { crate::commands::label(c).map(tr).unwrap_or_else(|| c.clone()) } else { tr(t) } }).collect();
-        let keys = list_keys(ui, &[Id::new("set-btn-cmd"), Id::new("set-btn-tip")]);
+        let keys = list_keys(ui, &[Id::new("set-btn-cmd"), Id::new("set-btn-icon"), Id::new("set-btn-tip")]);
         let resp = ui.list_box(Id::new("set-btns"), list, &labels, &mut self.btn_st, keys);
         if resp.activated.is_some() { ui.submit(); }
-        if (resp.cursor_moved || resp.clicked.is_some()) && let Some(b) = self.buttons.get(self.btn_st.cursor) { self.btn_cmd = b.0.clone(); self.btn_tip = b.2.clone(); }
+        if (resp.cursor_moved || resp.clicked.is_some()) && let Some(b) = self.buttons.get(self.btn_st.cursor) { self.btn_cmd = b.0.clone(); self.btn_icon = b.1.clone(); self.btn_tip = b.2.clone(); }
         let mut sr = side.shrink2(8.0, 0.0);
         let mut sb = |ui: &mut Ui, t: &str| { let (b, r) = sr.cut_top(rh + 6.0); sr = r.cut_top(4.0).1; ui.button(b, &tr(t)).clicked };
         let c = self.btn_st.cursor;
-        if sb(ui, "Add") { let i = (c + 1).min(self.buttons.len()); self.buttons.insert(i, (if self.btn_cmd.is_empty() { "-".into() } else { self.btn_cmd.clone() }, String::new(), self.btn_tip.clone())); self.btn_st.cursor = i; }
+        if sb(ui, "Add") { let i = (c + 1).min(self.buttons.len()); self.buttons.insert(i, (if self.btn_cmd.is_empty() { "-".into() } else { self.btn_cmd.clone() }, self.btn_icon.clone(), self.btn_tip.clone())); self.btn_st.cursor = i; }
         if sb(ui, "Add separator") { let i = (c + 1).min(self.buttons.len()); self.buttons.insert(i, ("-".into(), String::new(), String::new())); }
-        if sb(ui, "Change") && c < self.buttons.len() { self.buttons[c].0 = self.btn_cmd.clone(); self.buttons[c].2 = self.btn_tip.clone(); }
+        if sb(ui, "Change") && c < self.buttons.len() { self.buttons[c].0 = self.btn_cmd.clone(); self.buttons[c].1 = self.btn_icon.clone(); self.buttons[c].2 = self.btn_tip.clone(); }
         if sb(ui, "Remove") && c < self.buttons.len() { self.buttons.remove(c); }
         if sb(ui, "Up") && c > 0 && c < self.buttons.len() { self.buttons.swap(c, c - 1); self.btn_st.cursor -= 1; }
         if sb(ui, "Down") && c + 1 < self.buttons.len() { self.buttons.swap(c, c + 1); self.btn_st.cursor += 1; }
@@ -191,6 +192,9 @@ impl Settings {
         let r = row(ui, &tr("Command:"), 120.0);
         let cmds: Vec<String> = crate::commands::COMMANDS.iter().map(|c| c.0.to_string()).collect();
         ui.combo_edit(Id::new("set-btn-cmd"), r, &mut self.btn_cmd, &cmds);
+        let r = row(ui, &tr("Icon:"), 120.0);
+        crate::dialogs::path_keys(ui, Id::new("set-btn-icon"), &self.btn_icon);
+        ui.text_edit_ex(Id::new("set-btn-icon"), r, &mut self.btn_icon, &tr("empty = automatic"), false);
         let r = row(ui, &tr("Tooltip:"), 120.0);
         ui.text_edit_ex(Id::new("set-btn-tip"), r, &mut self.btn_tip, &tr("or external command, e.g. gimp %s"), false);
     }
