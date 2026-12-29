@@ -578,7 +578,6 @@
 "Show command line": "Mostrar línea de comandos",
 "Show drive bar": "Mostrar barra de unidades",
 "Show drive buttons (c: d: …)": "Mostrar botones de unidad (c: d: …)",
-"Show equal files": "Mostrar archivos iguales",
 "Show function key bar": "Mostrar barra de teclas de función",
 "Show hidden files": "Mostrar archivos ocultos",
 "Show hidden files (Ctrl+H)": "Mostrar archivos ocultos (Ctrl+H)",
@@ -852,5 +851,13 @@
 "Browse network (Windows shares)": "Explorar la red (recursos compartidos de Windows)",
 "Log in": "Iniciar sesión",
 "Name and password for %s:": "Nombre y contraseña para %s:",
-"Windows shares need GVfs. Please install the packages gvfs, gvfs-smb (gvfs-backends) and gvfs-fuse.": "Los recursos compartidos de Windows necesitan GVfs. Instale los paquetes gvfs, gvfs-smb (gvfs-backends) y gvfs-fuse."
+"Windows shares need GVfs. Please install the packages gvfs, gvfs-smb (gvfs-backends) and gvfs-fuse.": "Los recursos compartidos de Windows necesitan GVfs. Instale los paquetes gvfs, gvfs-smb (gvfs-backends) y gvfs-fuse.",
+"Left newer": "Izquierda más reciente",
+"Right newer": "Derecha más reciente",
+"Only left": "Solo izquierda",
+"Only right": "Solo derecha",
+"Same date, different": "Misma fecha, distintos",
+"Equal": "Iguales",
+"Include subfolders": "Incluir subcarpetas",
+"No computers were found in the network. A computer can also be opened by its name: type \\\\server into the command line.": "No se encontraron equipos en la red. También se puede abrir un equipo por su nombre: escriba \\\\server en la línea de comandos."
 }

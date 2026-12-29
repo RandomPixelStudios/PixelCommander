@@ -122,6 +122,7 @@ pub fn list(server: &str) -> Result<Vec<Entry>, String> {
     if server.is_empty() { names.extend(config::strings("net_servers")); }
     let mut seen = std::collections::HashSet::new();
     names.retain(|n| seen.insert(n.to_lowercase()));
+    if server.is_empty() && names.is_empty() { return Err(tr("No computers were found in the network. A computer can also be opened by its name: type \\\\server into the command line.")); }
     Ok(names.into_iter().map(|n| {
         let to = if server.is_empty() { Place { server: n.clone(), ..Default::default() } } else { Place { server: server.to_string(), share: n.clone(), rest: vec![] } };
         Entry { name: n, is_dir: true, path: to.location(), ..Default::default() }
@@ -146,6 +147,48 @@ fn mounted_as(dir: &str) -> Option<Place> {
     Some(of(&crate::remote::percent_decode(fields.remove("server")?), &crate::remote::percent_decode(fields.remove("share")?)))
 }
 
+/// Searches that run at the same time. The system may take very long for one of them, or never come back: then the
+/// others still count, and what it finds later is there the next time.
+#[cfg(any(windows, test))]
+mod search {
+    use std::{sync::Mutex, time::{Duration, Instant}};
+    pub type Source = fn(&dyn Fn(String));
+    /// What was found (with the number of the source) and the sources still running.
+    pub struct State { found: Vec<(usize, String)>, running: Vec<usize> }
+    impl State { pub const fn new() -> Self { State { found: Vec::new(), running: Vec::new() } } }
+
+    pub fn gather(state: &'static Mutex<State>, sources: &[Source], limit: Duration) -> Vec<String> {
+        let mut started = Vec::new();
+        for (i, f) in sources.iter().copied().enumerate() {
+            let mut s = state.lock().unwrap();
+            // still busy since the last time: do not start it again, do not wait for it
+            if s.running.contains(&i) { continue; }
+            s.running.push(i); s.found.retain(|x| x.0 != i);
+            started.push(i);
+            std::thread::spawn(move || {
+                f(&|name| state.lock().unwrap().found.push((i, name)));
+                state.lock().unwrap().running.retain(|x| *x != i);
+            });
+        }
+        let t = Instant::now();
+        while t.elapsed() < limit && state.lock().unwrap().running.iter().any(|i| started.contains(i)) { std::thread::sleep(Duration::from_millis(20)); }
+        state.lock().unwrap().found.iter().map(|x| x.1.clone()).collect()
+    }
+
+    #[test]
+    fn a_search_that_hangs_does_not_block_the_list() {
+        static S: Mutex<State> = Mutex::new(State::new());
+        let sources: [Source; 2] = [|f| f("a".into()), |f| { f("b".into()); std::thread::sleep(Duration::from_secs(5)); }];
+        let t = Instant::now();
+        let mut v = gather(&S, &sources, Duration::from_millis(300)); v.sort();
+        assert_eq!(v, ["a", "b"]);
+        // the second time it is not waited for at all
+        let mut v = gather(&S, &sources, Duration::from_secs(60)); v.sort();
+        assert_eq!(v, ["a", "b"]);
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    }
+}
+
 /// Can networks be browsed here at all?
 pub fn available() -> bool {
     static A: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -156,7 +199,7 @@ pub fn available() -> bool {
 
 #[cfg(all(windows, not(test)))]
 mod sys {
-    use super::{Login, NetError, Place};
+    use super::{search::{gather, Source, State}, Login, NetError, Place};
     use windows::{core::{PCWSTR, PWSTR}, Win32::{Foundation::*, NetworkManagement::WNet::*, System::Com::*, UI::{Shell::*, WindowsAndMessaging::GetForegroundWindow}}};
 
     fn message(code: u32) -> NetError {
@@ -201,8 +244,7 @@ mod sys {
     }
 
     /// The computers Explorer shows under "Network".
-    fn network_folder() -> windows::core::Result<Vec<String>> {
-        let mut out = Vec::new();
+    fn network_folder(found: &dyn Fn(String)) -> windows::core::Result<()> {
         unsafe {
             let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_NetworkFolder, KF_FLAG_DEFAULT, None)?;
             let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
@@ -212,21 +254,27 @@ mod sys {
                 let (1, Some(i)) = (n, one[0].take()) else { break };
                 // media players and routers have no name that starts with \\
                 let Ok(p) = i.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) else { continue };
-                if let Ok(s) = p.to_string() { out.push(s); }
+                if let Ok(s) = p.to_string() { found(s); }
                 CoTaskMemFree(Some(p.0.cast()));
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     pub fn computers() -> Result<Vec<String>, NetError> {
-        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-        let found = network_folder();
-        if com { unsafe { CoUninitialize(); } }
-        // and the servers of connected drives
-        let mut all = found.as_ref().map(|v| v.clone()).unwrap_or_default();
-        for s in [RESOURCE_CONNECTED, RESOURCE_REMEMBERED] { all.extend(enumerate(s, None).unwrap_or_default()); }
-        if all.is_empty() && let Err(e) = found { return Err(NetError::Other(e.message())); }
+        static STATE: std::sync::Mutex<State> = std::sync::Mutex::new(State::new());
+        // the network folder can take minutes or hang; besides it the servers of connected drives and the workgroup
+        let sources: [Source; 4] = [
+            |found| {
+                let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+                let _ = network_folder(found);
+                if com { unsafe { CoUninitialize(); } }
+            },
+            |found| enumerate(RESOURCE_CONNECTED, None).unwrap_or_default().into_iter().for_each(found),
+            |found| enumerate(RESOURCE_REMEMBERED, None).unwrap_or_default().into_iter().for_each(found),
+            |found| enumerate(RESOURCE_CONTEXT, None).unwrap_or_default().into_iter().for_each(found),
+        ];
+        let all = gather(&STATE, &sources, std::time::Duration::from_secs(8));
         let mut names: Vec<String> = all.iter().filter_map(|x| super::parse(x)).map(|p| p.server).filter(|s| !s.is_empty()).collect();
         names.sort_by_key(|n| n.to_lowercase());
         names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));

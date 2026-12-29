@@ -650,6 +650,29 @@ fn every_command_everywhere() {
 }
 
 #[test]
+fn sync_filters_and_shows_differences() {
+    let mut g = Gui::new("syncf", &[("l/eq", "1"), ("r/eq", "1"), ("l/newl", "a\nb"), ("r/newl", "a\nX"), ("l/newr", "1"), ("r/newr", "2"), ("l/onlyl", "3"), ("r/onlyr", "4"), ("l/sub/deep", "5")]);
+    for (f, t) in [("l/eq", 0), ("r/eq", 0), ("l/newl", 100), ("r/newl", 0), ("l/newr", 0), ("r/newr", 100)] { util::set_mtime_secs(g.p(f), 1_600_000_000 + t).unwrap(); }
+    g.cmd("cm_SyncDirs"); assert!(g.focus_window("Synchronize")); g.click("Compare"); g.wait("rows", |g| g.shows("5 difference(s)"));
+    assert!(g.shows("sub/deep") && g.find("eq").is_none());
+    // without subfolders: compares again by itself, and the setting is kept
+    g.click("Include subfolders"); g.wait("no subfolders", |g| g.shows("4 difference(s)")); assert!(!g.shows("sub/deep")); assert!(!config::b("sync_subfolders"));
+    // filter
+    g.click("Equal (1)"); assert!(g.find("eq").is_some());
+    g.click("Only left (1)"); g.click("Right newer (1)"); assert!(g.find("onlyl").is_none() && g.find("newr").is_none() && g.find("onlyr").is_some());
+    // double click compares the files
+    let (x, y) = g.find("newl").unwrap(); g.double_click_at(x, y);
+    assert!(g.focus_window("Compare files")); g.wait("diff", |g| g.shows("1 difference(s)") && g.shows("X")); g.key("Esc");
+    // a click on the arrow and Space change the direction
+    assert!(g.focus_window("Synchronize")); let n = g.texts().iter().filter(|t| t.0 == "→").count(); assert_eq!(n, 1);
+    g.click("→"); assert!(g.find("→").is_none()); g.key("Space"); assert!(g.find("→").is_none()); g.key("Space"); assert!(g.find("→").is_some());
+    // only what is shown is copied
+    g.click("Synchronize"); g.wait("copied", |g| g.shows("2 file(s) copied."));
+    assert_eq!((g.read("r/newl"), g.read("l/onlyr"), g.read("l/newr")), ("a\nb".into(), "4".into(), "1".into()));
+    assert!(!g.exists("r/onlyl") && !g.exists("r/sub"));
+}
+
+#[test]
 fn compared_lines_stand_side_by_side() {
     let g = Gui::new("pairs", &[("l/a", "x\n1\n2\n3\ny\n"), ("r/a", "x\n4\n5\ny\nz\n")]);
     let (rows, n, _) = crate::windows::compare_files(&g.p("l/a"), &g.p("r/a"));

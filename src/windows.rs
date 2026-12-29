@@ -8,7 +8,7 @@ pub struct Windows { pub list: Vec<Win>, next: u64 }
 
 pub enum Win { Lister(Lister), Image(ImageWin), Editor(Editor), Search(Search), Rename(MultiRename), Compare(Compare), Sync(Sync) }
 
-pub enum WinAction { GoTo(String), Feed(Vec<String>, String), Refresh, View(String, Vec<String>), Edit(String) }
+pub enum WinAction { GoTo(String), Feed(Vec<String>, String), Refresh, View(String, Vec<String>), Edit(String), Compare(String, String) }
 
 impl Windows {
     fn id(&mut self) -> u64 { self.next += 1; self.next }
@@ -70,6 +70,7 @@ impl PixelApp {
                 WinAction::Refresh => self.refresh_all(),
                 WinAction::View(p, s) => self.view_file(&p, s),
                 WinAction::Edit(p) => self.open_editor(&p),
+                WinAction::Compare(a, b) => self.win.open_compare(&a, &b),
             }
         }
     }
@@ -717,14 +718,20 @@ impl Compare {
 // ---------------------------------------------------------------- synchronize folders
 
 #[derive(Clone)]
-struct SyncRow { rel: String, l: Option<(u64, i64)>, r: Option<(u64, i64)>, action: i8 } // -1 ←, 0 nothing, 1 →
+struct SyncRow { rel: String, l: Option<(u64, i64)>, r: Option<(u64, i64)>, kind: usize, action: i8 } // -1 ←, 0 nothing, 1 →
 
-pub struct Sync { id: u64, left: String, right: String, subdirs: bool, content: bool, rows: Vec<SyncRow>, st: TableState, show_eq: bool, msg: String,
+/// Kinds of differences, for the filter; `SyncRow::kind` is the place in this list.
+const KINDS: [&str; 6] = ["Left newer", "Right newer", "Only left", "Only right", "Same date, different", "Equal"];
+const EQUAL: usize = 5;
+
+pub struct Sync { id: u64, left: String, right: String, subdirs: bool, content: bool, rows: Vec<SyncRow>, st: TableState, show: [bool; KINDS.len()], msg: String,
+    /// The rows are the result of a comparison; `again`: the settings were changed after it.
+    compared: bool, again: bool,
     /// A comparison or synchronization is running.
     busy: Option<mpsc::Receiver<SyncDone>> }
 
 /// Result of the background work: new rows and, after copying, the number of copied files and the errors.
-struct SyncDone { rows: Vec<SyncRow>, copied: Option<(usize, Vec<String>)> }
+struct SyncDone { left: String, right: String, rows: Vec<SyncRow>, copied: Option<(usize, Vec<String>)> }
 
 fn scan(base: &str, sub: bool) -> std::collections::BTreeMap<String, (u64, i64)> {
     let mut out = std::collections::BTreeMap::new();
@@ -746,34 +753,37 @@ fn scan(base: &str, sub: bool) -> std::collections::BTreeMap<String, (u64, i64)>
 }
 
 impl Sync {
-    fn new(id: u64, a: &str, b: &str) -> Self { Sync { id, left: a.into(), right: b.into(), subdirs: true, content: false, rows: vec![], st: TableState::default(), show_eq: false, msg: String::new(), busy: None } }
+    fn new(id: u64, a: &str, b: &str) -> Self { Sync { id, left: a.into(), right: b.into(), subdirs: config::b("sync_subfolders"), content: false, rows: vec![], st: TableState::default(), show: std::array::from_fn(|k| k != EQUAL), msg: String::new(), compared: false, again: false, busy: None } }
     fn compare(left: &str, right: &str, subdirs: bool, content: bool) -> Vec<SyncRow> {
         let (l, r) = std::thread::scope(|s| { let l = s.spawn(|| scan(left, subdirs)); let r = scan(right, subdirs); (l.join().unwrap_or_default(), r) });
         let mut keys: Vec<&String> = l.keys().chain(r.keys()).collect(); keys.sort(); keys.dedup();
         keys.into_iter().map(|k| {
             let (a, b) = (l.get(k).copied(), r.get(k).copied());
-            let action = match (a, b) {
-                (Some(_), None) => 1, (None, Some(_)) => -1,
+            let (kind, action) = match (a, b) {
+                (Some(_), None) => (2, 1), (None, Some(_)) => (3, -1),
                 (Some(x), Some(y)) => {
                     let same = if content && x.0 == y.0 { files_equal(&util::join(left, k), &util::join(right, k)) } else { x.0 == y.0 && (x.1 - y.1).abs() <= 2 };
                     // differing files with (nearly) the same time: the newer one cannot be told, prefer the larger
-                    if same { 0 } else if x.1 > y.1 + 2 { 1 } else if y.1 > x.1 + 2 { -1 } else if x.0 >= y.0 { 1 } else { -1 }
+                    if same { (EQUAL, 0) } else if x.1 > y.1 + 2 { (0, 1) } else if y.1 > x.1 + 2 { (1, -1) } else if x.0 >= y.0 { (4, 1) } else { (4, -1) }
                 }
-                _ => 0,
+                _ => (EQUAL, 0),
             };
-            SyncRow { rel: k.clone(), l: a, r: b, action }
+            SyncRow { rel: k.clone(), l: a, r: b, kind, action }
         }).collect()
     }
-    /// Compare on a thread; with `copy` the files are copied first.
+    /// Compare on a thread; with `copy` the files are copied first, only those the filter shows.
     fn start(&mut self, copy: bool, ui: &mut Ui) {
         // a typing mistake would otherwise look like an empty folder and everything would be copied there
+        let mut bad = None;
         for p in [&mut self.left, &mut self.right] {
             *p = util::expand_user(p.trim());
-            if !util::is_abs(p) || !std::path::Path::new(p.as_str()).is_dir() { self.msg = format!("{} {p}", tr("Cannot read folder:")); self.rows.clear(); return; }
+            if !util::is_abs(p) || !std::path::Path::new(p.as_str()).is_dir() { bad = Some(p.clone()); break; }
         }
+        if let Some(p) = bad { self.msg = format!("{} {p}", tr("Cannot read folder:")); self.forget(); return; }
         let (tx, rx) = mpsc::channel();
         let (left, right, subdirs, content) = (self.left.clone(), self.right.clone(), self.subdirs, self.content);
-        let rows = if copy { std::mem::take(&mut self.rows) } else { Vec::new() };
+        let mut rows = if copy { std::mem::take(&mut self.rows) } else { Vec::new() };
+        rows.retain(|r| self.show[r.kind]);
         std::thread::spawn(move || {
             let (mut n, mut errs) = (0, Vec::new());
             for r in &rows {
@@ -781,12 +791,14 @@ impl Sync {
                 match crate::fileops::copy_one(&src, &dst) { Ok(()) => n += 1, Err(e) => errs.push(format!("{}: {e}", r.rel)) }
             }
             let rows = Self::compare(&left, &right, subdirs, content);
-            let _ = tx.send(SyncDone { rows, copied: copy.then_some((n, errs)) });
+            let _ = tx.send(SyncDone { left, right, rows, copied: copy.then_some((n, errs)) });
         });
         self.busy = Some(rx);
         self.msg = tr("Searching…");
         ui.repaint();
     }
+    /// The rows do not belong to the folders any more.
+    fn forget(&mut self) { self.rows.clear(); self.compared = false; self.again = false; }
     fn draw(&mut self, ui: &mut Ui, actions: &mut Vec<WinAction>) -> bool {
         let rh = ui.row_height();
         ui.rect = ui.rect.shrink(8.0);
@@ -796,7 +808,9 @@ impl Sync {
             match rx.try_recv() {
                 Ok(d) => {
                     self.busy = None;
-                    self.rows = d.rows;
+                    // other folders were typed in meanwhile: never copy by this list
+                    self.compared = (&d.left, &d.right) == (&self.left, &self.right);
+                    self.rows = if self.compared { d.rows } else { Vec::new() };
                     if d.copied.is_some() { actions.push(WinAction::Refresh); }
                     self.msg = match d.copied {
                         None => trf!("%d difference(s)", self.rows.iter().filter(|r| r.action != 0).count()),
@@ -810,42 +824,69 @@ impl Sync {
         }
         let (old_l, old_r) = (self.left.clone(), self.right.clone());
         ui.text_edit(Id::new(("sy-l", self.id)), c[0], &mut self.left);
-        if ui.button(c[1], "⇄").clicked && self.busy.is_none() { std::mem::swap(&mut self.left, &mut self.right); self.rows.clear(); }
+        if ui.button(c[1], "⇄").clicked && self.busy.is_none() { std::mem::swap(&mut self.left, &mut self.right); self.forget(); }
         ui.text_edit(Id::new(("sy-r", self.id)), c[2], &mut self.right);
         // the list belongs to other folders now: never copy by it
-        if (&old_l, &old_r) != (&self.left, &self.right) { self.rows.clear(); }
+        if (&old_l, &old_r) != (&self.left, &self.right) { self.forget(); }
         ui.take_top(6.0);
         let r = ui.take_top(rh + 8.0);
-        let c = r.split_h(&[Len::Px(120.0), Len::Px(140.0), Len::Px(180.0), Len::Px(160.0), Len::Fill(1.0), Len::Px(160.0)], 8.0);
+        let (sub_t, con_t) = (tr("Include subfolders"), tr("By content"));
+        let (sub_w, con_w) = (ui.checkbox_width(&sub_t) + 8.0, ui.checkbox_width(&con_t) + 8.0);
+        let c = r.split_h(&[Len::Px(120.0), Len::Px(sub_w), Len::Px(con_w), Len::Fill(1.0), Len::Px(160.0)], 8.0);
         if ui.button_default(c[0], &tr("Compare")).clicked && self.busy.is_none() { self.start(false, ui); }
-        ui.checkbox(c[1], &mut self.subdirs, &tr("Subfolders"));
-        ui.checkbox(c[2], &mut self.content, &tr("By content"));
-        ui.checkbox(c[3], &mut self.show_eq, &tr("Show equal files"));
-        ui.label(c[4], &self.msg);
-        let sync_clicked = ui.button(c[5], &tr("Synchronize")).clicked;
-        ui.take_top(6.0);
-        let vis: Vec<usize> = (0..self.rows.len()).filter(|i| self.show_eq || self.rows[*i].action != 0 || self.rows[*i].l.is_none() || self.rows[*i].r.is_none()).collect();
+        let mut changed = false;
+        if ui.checkbox(c[1], &mut self.subdirs, &sub_t) { config::set("sync_subfolders", self.subdirs); config::save(); changed = true; }
+        changed |= ui.checkbox(c[2], &mut self.content, &con_t);
+        // the list was made with the old settings: compare again
+        if changed && (self.compared || self.busy.is_some()) { self.again = true; }
+        if self.again && self.busy.is_none() { self.again = false; self.start(false, ui); }
+        ui.label(c[3], &self.msg);
+        let sync_clicked = ui.button(c[4], &tr("Synchronize")).clicked;
+        ui.take_top(4.0);
+        // filter by the kind of difference
+        let mut r = ui.take_top(rh + 4.0);
+        let show_t = tr("Show:");
+        let (a, rest) = r.cut_left(ui.text_width(&show_t) + 12.0);
+        ui.label(a, &show_t); r = rest;
+        for (k, name) in KINDS.iter().enumerate() {
+            let text = format!("{} ({})", tr(name), self.rows.iter().filter(|r| r.kind == k).count());
+            let (a, rest) = r.cut_left(ui.checkbox_width(&text) + 12.0);
+            ui.checkbox(a, &mut self.show[k], &text); r = rest;
+        }
+        ui.take_top(4.0);
+        let vis: Vec<usize> = (0..self.rows.len()).filter(|i| self.show[self.rows[*i].kind]).collect();
         let w = ui.rect.w;
         let mut cols = [Column::new(tr("Name"), w * 0.34), Column::new(tr("Size"), 90.0).right(), Column::new(tr("Date"), 130.0), Column::new("", 40.0), Column::new(tr("Size"), 90.0).right(), Column::new(tr("Date"), 130.0)];
         let opts = TableOpts { header: true, row_height: rh, focused: true, show_cursor: true, alt_rows: true, grid: false, sort: None, keyboard: true };
+        let typing = ui.has_focus(Id::new(("sy-l", self.id))) || ui.has_focus(Id::new(("sy-r", self.id)));
         let rows = &self.rows; let v = &vis;
+        let mut arrows = None;
         let resp = ui.table(Id::new(("sy-t", self.id)), ui.rect, &mut cols, vis.len(), &mut self.st, &opts, &mut |ui, i, c, cr, sel| {
             let row = &rows[v[i]];
+            if c == 3 { arrows = Some((cr.x, cr.right())); }
             let t = ui.theme().clone();
             let fg = if sel { t.selection_text } else { t.text };
             let s = match c {
                 0 => row.rel.clone(), 1 => row.l.map(|x| util::format_size(x.0)).unwrap_or_default(), 2 => row.l.map(|x| util::format_time(Some(x.1))).unwrap_or_default(),
-                3 => match row.action { 1 => "→".into(), -1 => "←".into(), _ => if row.l.is_some() && row.r.is_some() { "=".into() } else { String::new() } },
+                3 => match row.action { 1 => "→".into(), -1 => "←".into(), _ => if row.kind == EQUAL { "=".into() } else if row.l.is_some() && row.r.is_some() { "≠".into() } else { String::new() } },
                 4 => row.r.map(|x| util::format_size(x.0)).unwrap_or_default(), _ => row.r.map(|x| util::format_time(Some(x.1))).unwrap_or_default(),
             };
             let col = if c == 3 && !sel { match row.action { 1 => Color::rgb(30, 110, 210), -1 => Color::rgb(30, 150, 70), _ => fg } } else { fg };
             ui.text_in(cr.shrink2(4.0, 0.0), &s, if c == 3 { FontId::Bold } else { FontId::Sans }, ui.font_size(), col, if c == 1 || c == 4 { 1.0 } else if c == 3 { 0.5 } else { 0.0 });
         });
-        if let Some(i) = resp.double_clicked.or(resp.activated) {
-            // cycle the action: → ← nothing
+        if let Some(i) = resp.clicked { self.st.cursor = i; }
+        let on_arrow = ui.mouse().zip(arrows).is_some_and(|(m, a)| m.0 >= a.0 && m.0 < a.1);
+        // double click or Enter: what is different in the files
+        if let Some(row) = resp.double_clicked.filter(|_| !on_arrow).or(resp.activated.filter(|_| !typing)).and_then(|i| vis.get(i)).map(|i| &self.rows[*i]) {
+            let (a, b) = (util::join(&self.left, &row.rel), util::join(&self.right, &row.rel));
+            actions.push(match (row.l, row.r) { (Some(_), Some(_)) => WinAction::Compare(a, b), (Some(_), None) => WinAction::View(a.clone(), vec![a]), _ => WinAction::View(b.clone(), vec![b]) });
+        }
+        // click on the arrow or Space: cycle the action → ← nothing
+        let space = !typing && ui.key(Key::Space, Mods::NONE);
+        if let Some(i) = resp.clicked.filter(|_| on_arrow).or(space.then_some(self.st.cursor)) {
             if let Some(&ri) = vis.get(i) { let r = &mut self.rows[ri]; r.action = match r.action { 1 if r.r.is_some() => -1, 1 => 0, -1 => 0, _ => if r.l.is_some() { 1 } else { -1 } }; }
         }
-        if sync_clicked && self.busy.is_none() && self.rows.iter().any(|r| r.action != 0) { self.start(true, ui); }
+        if sync_clicked && self.busy.is_none() && self.rows.iter().any(|r| r.action != 0 && self.show[r.kind]) { self.start(true, ui); }
         !close_key(ui)
     }
 }
@@ -972,7 +1013,8 @@ mod tests {
         let p = |s: &str| d.join(s).to_string_lossy().into_owned();
         for (f, t) in [("l/a", "1"), ("l/s/b", "22"), ("r/a", "1"), ("r/c", "333")] { let f = p(f); std::fs::create_dir_all(util::parent_dir(&f)).unwrap(); std::fs::write(f, t).unwrap(); }
         let rows = Sync::compare(&p("l"), &p("r"), true, true);
-        assert_eq!(rows.iter().map(|r| (r.rel.as_str(), r.action)).collect::<Vec<_>>(), [("a", 0), ("c", -1), ("s/b", 1)]);
+        assert_eq!(rows.iter().map(|r| (r.rel.as_str(), KINDS[r.kind], r.action)).collect::<Vec<_>>(), [("a", "Equal", 0), ("c", "Only right", -1), ("s/b", "Only left", 1)]);
+        assert_eq!(Sync::compare(&p("l"), &p("r"), false, true).len(), 2);
         crate::fileops::copy_one(&p("l/s/b"), &p("r/s/b")).unwrap();
         assert_eq!(std::fs::read_to_string(p("r/s/b")).unwrap(), "22");
         let _ = std::fs::remove_dir_all(d);

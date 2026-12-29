@@ -68,6 +68,13 @@ fn self_test() -> i32 {
     let home = config::home();
     let n = match std::fs::read_dir(&home) { Ok(r) => r.count(), Err(e) => { eprintln!("cannot list {}: {e}", home.display()); return 1; } };
     println!("home: {} ({n} entries)", home.display());
+    // must come back even where the network search of the system hangs
+    #[cfg(windows)] {
+        let t = std::time::Instant::now();
+        let n = match net::fetch(&net::Place::default(), None) { Ok(net::Found::Names(v)) => v.len(), _ => 0 };
+        println!("network: {n} computer(s) in {:.1} s", t.elapsed().as_secs_f32());
+        if t.elapsed().as_secs() > 15 { eprintln!("network search takes too long"); return 1; }
+    }
     if icons::app_icon().is_none() { eprintln!("app icon missing"); return 1; }
     println!("self-test ok");
     0

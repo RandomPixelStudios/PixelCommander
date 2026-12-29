@@ -65,7 +65,7 @@ fn defaults() -> Map<String, Value> {
         "image_strip": false, "image_info": false, "image_enlarge": false, "slideshow_seconds": 5, "start_left": "", "start_right": "", "drive_letters": {},
         "qs_mode_v2": false, "qs_show_dialog": true, "qs_match_begin": true, "qs_match_end": false, "qs_filter": false,
         "qs_kind": "both", "select_all_dirs": true, "select_group_dirs": false, "plusminus_main": true,
-        "internal_image_viewer": true, "enter_opens_archives": true, "language": "", "net_history": [], "net_servers": [], "select_history": [],
+        "internal_image_viewer": true, "enter_opens_archives": true, "language": "", "net_history": [], "net_servers": [], "sync_subfolders": true, "select_history": [],
     });
     match v { Value::Object(m) => m, _ => unreachable!() }
 }

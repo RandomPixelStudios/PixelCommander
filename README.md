@@ -44,7 +44,7 @@
 | | |
 |---|---|
 | **Archives** | Open like folders: zip, tar, 7z, rar, iso and more; packages such as deb with Ctrl+PgDn. Alt+F5 packs, Alt+F9 unpacks |
-| **Folder sync** | See what is newer, missing or different, then sync it in one go |
+| **Folder sync** | See what is newer, missing or different, filter it, compare the files with a double click, then sync it in one go |
 | **Quick view** | Ctrl+Q turns the other panel into a live preview |
 | **Multi-rename** | Masks, counters, dates, find and replace, regex, with live preview and undo |
 | **Search** | By name, content, size and date, even inside archives |
