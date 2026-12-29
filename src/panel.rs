@@ -68,6 +68,8 @@ pub struct Panel {
     pub path_edit: Option<String>,
     pub renaming: Option<(String, String)>,
     pub saved_selection: Vec<String>,
+    /// Marking with Shift and the cursor keys that is still going on.
+    shift_marks: Option<ShiftMarks>,
     pub columns: Vec<Column>,
     /// Folder sizes being computed; several can run at the same time.
     sizes_rx: Vec<mpsc::Receiver<(String, u64)>>,
@@ -94,6 +96,9 @@ pub struct Panel {
     brief_seen: (usize, usize, usize),
 }
 
+/// `from`: name of the row it began at, `cursor`: where it is now; the marks before it began and after the last step.
+struct ShiftMarks { from: String, cursor: String, before: HashSet<String>, after: HashSet<String> }
+
 /// Short name of a location for a tab.
 fn location_name(loc: &str) -> String {
     if loc == util::home_str() { return "~".into(); }
@@ -111,7 +116,7 @@ impl Panel {
             Column::new(tr("Date"), wd(3, 130.0)), Column::new(tr("Attr."), wd(4, 90.0))];
         Panel { id: Id::new(("panel", key)), fs: Fs::Local, inner: String::new(), all: vec![], entries: vec![], marked: HashSet::new(), sort_col: COL_NAME,
             sort_desc: false, filter_fn_pat: None, user_filter: UserFilter::All, mode: Mode::Full, table: TableState::default(), history: vec![], hist_pos: 0,
-            locked: false, lock_nav: false, lock_dir: String::new(), title: String::new(), qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![],
+            locked: false, lock_nav: false, lock_dir: String::new(), title: String::new(), qs: QuickSearch::default(), qs_buffer: String::new(), path_edit: None, renaming: None, saved_selection: vec![], shift_marks: None,
             columns, sizes_rx: Vec::new(), sizes_stop: None, tree_entry: None, slow_drive: false, list_rect: Rect::default(), last_check: Instant::now(), dir_mtime: None, tree_open: HashSet::new(), tree_state: TableState::default(),
             brief_cols: 1, brief_rows: 1, hover_row: None, drop_hint: false, full_rows: 20, brief_seen: (0, 0, 0) }
     }
@@ -125,8 +130,9 @@ impl Panel {
     fn up_entry(&self) -> Option<Entry> {
         if !config::b("show_dotdot") { return None; }
         match &self.fs {
-            Fs::Local => (!util::is_root(&self.inner)).then(|| Entry::up(&self.fs.parent(&self.inner))),
+            Fs::Local => (!util::is_root(&self.inner) || crate::net::above(&self.inner).is_some()).then(|| Entry::up(&self.fs.parent(&self.inner))),
             Fs::Remote(_) if self.inner == "/" => None,
+            Fs::Network if self.inner.is_empty() => None,
             _ => Some(Entry::up("")),
         }
     }
@@ -134,7 +140,12 @@ impl Panel {
     /// Change folder. Err(message) if it cannot be read.
     pub fn set_location(&mut self, location: &str, select: Option<&str>, add_history: bool, keep_marks: bool) -> Result<(), String> {
         let mut location = util::expand_user(&util::expand_drive(location.trim()));
-        if !location.is_empty() && !util::is_abs(&location) && !location.starts_with("results://") && !vfs::is_url(&location) && !self.history.is_empty() {
+        // "cd public" and "cd .." in the lists of computers and shares
+        if matches!(self.fs, Fs::Network) && !location.is_empty() && !util::is_abs(&location) && !vfs::is_url(&location) && !location.starts_with("results://") && crate::net::parse(&location).is_none() {
+            location = if location == ".." { crate::net::ROOT.to_string() } else { format!("{}/{location}", self.location()) };
+        }
+        if let Some(p) = crate::net::parse(&location) { location = p.location(); }
+        else if !location.is_empty() && !util::is_abs(&location) && !location.starts_with("results://") && !vfs::is_url(&location) && !self.history.is_empty() {
             let base = if matches!(self.fs, Fs::Results(_)) { util::home_str() } else { self.location_text() };
             location = util::normpath(&util::join(&base, &location));
         }
@@ -202,7 +213,9 @@ impl Panel {
     /// Location of the folder above and the name to select there. None at the top.
     pub fn up_target(&self) -> Option<(String, Option<String>)> {
         match &self.fs {
+            Fs::Local if let Some((shares, name)) = crate::net::above(&self.inner) => Some((shares, Some(name))),
             Fs::Local if util::is_root(&self.inner) => None,
+            Fs::Network => (!self.inner.is_empty()).then(|| (crate::net::ROOT.to_string(), Some(self.inner.clone()))),
             Fs::Remote(_) if self.inner == "/" => None,
             Fs::Archive(a) if self.inner.is_empty() => Some((util::parent_dir(&a.archive), Some(util::basename(&a.archive)))),
             Fs::Results(r) => Some((r.base.clone(), None)),
@@ -214,6 +227,7 @@ impl Panel {
             Fs::Local => { let mut p = self.inner.clone(); while !util::is_root(&p) { p = util::parent_dir(&p); } Some(p) }
             Fs::Archive(_) => Some(vfs::location_of(&self.fs, "")),
             Fs::Remote(_) => Some(vfs::location_of(&self.fs, "/")),
+            Fs::Network => Some(crate::net::ROOT.to_string()),
             Fs::Results(_) => None,
         }
     }
@@ -324,6 +338,21 @@ impl Panel {
         let on = state.unwrap_or(!self.marked.contains(&e.name));
         if on { self.marked.insert(e.name.clone()); } else { self.marked.remove(&e.name); }
     }
+    /// Shift and a cursor key: mark everything from the row where it began to `target`, both included.
+    /// Going back takes the marks away again, except those that were there before.
+    pub fn mark_to(&mut self, target: usize) {
+        if self.in_tree() || self.entries.is_empty() { return; }
+        let target = target.min(self.entries.len() - 1);
+        let row = self.table.cursor.min(self.entries.len() - 1);
+        // it goes on if the cursor and the marks are still as the last step left them
+        let old = self.shift_marks.take().filter(|s| s.cursor == self.entries[row].name && s.after == self.marked);
+        let (from, before) = match old { Some(s) => (s.from, s.before), None => (self.entries[row].name.clone(), self.marked.clone()) };
+        let start = self.row_of(&from).unwrap_or(row);
+        self.marked = before.clone();
+        for r in start.min(target)..=start.max(target) { self.toggle_mark(r, Some(true)); }
+        self.select_row(target);
+        self.shift_marks = Some(ShiftMarks { from, cursor: self.entries[target].name.clone(), before, after: self.marked.clone() });
+    }
     pub fn mark_where(&mut self, pred: impl Fn(&Entry) -> bool, state: bool) {
         for e in &self.entries { if e.is_up() || !pred(e) { continue; } if state { self.marked.insert(e.name.clone()); } else { self.marked.remove(&e.name); } }
     }
@@ -373,6 +402,7 @@ impl Panel {
             Fs::Results(r) => r.title.clone(),
             Fs::Archive(a) => format!("{}{}", util::basename(&a.archive), if self.inner.is_empty() { String::new() } else { format!("/{}", self.inner) }),
             Fs::Remote(r) => format!("{}:{}", r.spec.host, { let x = self.inner.trim_end_matches('/').rsplit('/').next().unwrap_or(""); if x.is_empty() { "/" } else { x } }),
+            Fs::Network => if self.inner.is_empty() { tr("Network") } else { self.inner.clone() },
             Fs::Local => if self.inner == util::home_str() { "~".into() } else { util::basename(&self.inner) },
         }
     }

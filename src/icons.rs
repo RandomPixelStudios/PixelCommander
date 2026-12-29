@@ -73,7 +73,7 @@ pub fn tool_name(cmd: &str) -> Option<&'static str> {
         "cm_CompareDirs" => "compare_dirs", "cm_SyncDirs" => "sync", "cm_CompareFilesByContent" => "compare_files", "cm_OpenTerminal" => "terminal",
         "cm_ConfigShowHidden" => "hidden", "cm_Config" => "config", "cm_Copy" | "cm_CopySamePanel" | "cm_CopyToClipboard" => "copy", "cm_RenMov" => "move",
         "cm_MkDir" => "mkdir", "cm_Delete" | "cm_DeletePermanent" => "delete", "cm_View" => "view", "cm_Edit" | "cm_EditNewFile" => "edit",
-        "cm_ConnectNetwork" => "network", "cm_DisconnectNetwork" => "disconnect", "cm_DirHotlist" => "hotlist", "cm_SwapPanels" => "swap",
+        "cm_ConnectNetwork" | "cm_NetworkBrowse" => "network", "cm_DisconnectNetwork" => "disconnect", "cm_DirHotlist" => "hotlist", "cm_SwapPanels" => "swap",
         "cm_TargetEqualSource" => "target_eq_source", "cm_OpenNewTab" => "new_tab", "cm_CopyNamesToClip" | "cm_CopyFullNamesToClip" => "clipboard_names",
         "cm_CalcSpace" => "calcspace", "cm_Properties" | "cm_ChangeAttributes" => "properties", "cm_PasteFromClipboard" => "paste",
         "cm_CutToClipboard" => "cut", "cm_Exit" => "exit", "cm_SplitFile" => "split", "cm_Keyboard" | "cm_About" | "cm_CheckUpdates" => "help",

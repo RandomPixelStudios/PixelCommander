@@ -6,6 +6,8 @@ use std::io::{Read, Write};
 pub type Cb = Box<dyn FnOnce(&mut PixelApp, &mut Ui)>;
 pub type CbS = Box<dyn FnOnce(&mut PixelApp, &mut Ui, String)>;
 
+pub type LoginCb = Box<dyn FnOnce(&mut PixelApp, crate::net::Login)>;
+
 pub struct Dialog { pub id: Id, pub title: String, pub w: f32, pub h: f32, pub kind: Kind, shown: bool }
 
 pub enum Kind {
@@ -30,6 +32,8 @@ pub enum Kind {
     /// Icon for a button: name and value of all, the drawings of PixelCommander first. The installed ones come from a thread.
     Icon { all: Vec<(String, String)>, rx: Option<std::sync::mpsc::Receiver<Vec<(String, String)>>>, cur: String, search: String, file: Option<FileDialog>, cb: Option<CbS> },
     Network { proto: usize, host: String, port: String, user: String, password: String, path: String, st: TableState, trust: Option<String>, wait: Option<Connecting> },
+    /// Name and password for a share.
+    Login { text: String, user: String, password: String, cb: Option<LoginCb> },
     Settings(Box<crate::settings::Settings>),
     Wizard(Box<crate::settings::Wizard>),
     Keyboard { st: TableState },
@@ -117,6 +121,9 @@ impl Dialog {
     }
     pub fn network() -> Self {
         Self::new(&tr("Network connection"), 560.0, 420.0, Kind::Network { proto: 0, host: String::new(), port: String::new(), user: String::new(), password: String::new(), path: "/".into(), st: TableState::default(), trust: None, wait: None })
+    }
+    pub fn login(text: &str, user: &str, cb: impl FnOnce(&mut PixelApp, crate::net::Login) + 'static) -> Self {
+        Self::new(&tr("Log in"), 480.0, 220.0, Kind::Login { text: text.into(), user: user.into(), password: String::new(), cb: Some(Box::new(cb)) })
     }
     pub fn settings(tab: usize) -> Self { Self::new(&tr("Settings"), 980.0, 700.0, Kind::Settings(Box::new(crate::settings::Settings::new(tab)))) }
     pub fn setup_wizard() -> Self { Self::new(&tr("Welcome to PixelCommander"), 640.0, 460.0, Kind::Wizard(Box::default())) }
@@ -388,7 +395,7 @@ impl PixelApp {
             let field = match &d.kind {
                 Kind::Pack { archive, .. } => Some(("pack-target", archive, false)), Kind::Unpack { dest, .. } => Some(("unpack-dest", dest, false)),
                 Kind::Link { dst, .. } => Some(("link-dst", dst, false)), Kind::Split { size, .. } => Some(("split-size", size, true)),
-                Kind::Network { host, .. } => Some(("net-host", host, true)), Kind::Button { cmd, .. } => Some(("btn-cmd", cmd, true)), Kind::Icon { search, .. } => Some(("icon-search", search, true)), _ => None,
+                Kind::Network { host, .. } => Some(("net-host", host, true)), Kind::Login { user, .. } => Some(("login-user", user, true)), Kind::Button { cmd, .. } => Some(("btn-cmd", cmd, true)), Kind::Icon { search, .. } => Some(("icon-search", search, true)), _ => None,
             };
             if let Some((id, text, all)) = field {
                 let (id, n) = (Id::new(id), text.chars().count());
@@ -952,6 +959,18 @@ impl PixelApp {
                     return true;
                 }
                 b.is_none()
+            }
+            Kind::Login { text, user, password, cb } => {
+                let r = ui.take_top(ui.row_height() * 1.5); ui.label(r, text);
+                let r = row(ui, &tr("User:"), 120.0); let u = ui.text_edit_ex(Id::new("login-user"), r, user, "DOMAIN\\user", false);
+                let r = row(ui, &tr("Password:"), 120.0); let pw = ui.password_edit(Id::new("login-pw"), r, password);
+                let b = buttons(ui, &["Connect", "Cancel"]);
+                if (b == Some(0) || u.submitted || pw.submitted) && !user.trim().is_empty() {
+                    let (cb, l) = (cb.take(), crate::net::Login { user: user.trim().to_string(), password: std::mem::take(password) });
+                    *after = Some(Box::new(move |app, _| if let Some(cb) = cb { cb(app, l) }));
+                    return false;
+                }
+                b.is_none_or(|b| b == 0)
             }
             Kind::Settings(s) => {
                 let r = s.draw(ui);

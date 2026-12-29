@@ -50,7 +50,7 @@
 | **Search** | By name, content, size and date, even inside archives |
 | **Compare** | Every difference side by side |
 | **Views** | Full, brief, thumbnails and folder tree, plus quick filter and tabs in both panels |
-| **Network** | SFTP and FTP built in, with SSH keys and ssh-agent |
+| **Network** | SFTP and FTP built in, with SSH keys and ssh-agent; browse Windows shares (`cd \\server\share`, on Linux with GVfs) |
 | **Viewer and editor** | F3 to view text and hex of any size and images (animations, full screen, slide show, photo details), F4 to edit |
 | **Checksums** | Create and verify MD5, SHA-1, SHA-256, SHA-512 and CRC32 |
 
@@ -229,7 +229,7 @@ Press <kbd>F1</kbd> in the app for the complete list. Every shortcut can be chan
 | <kbd>F4</kbd> | Edit | <kbd>F5</kbd> | Copy |
 | <kbd>F6</kbd> | Move / rename | <kbd>F7</kbd> | New folder |
 | <kbd>F8</kbd> | Delete to trash | <kbd>Shift</kbd>+<kbd>Del</kbd> | Delete permanently |
-| <kbd>Insert</kbd> / <kbd>Space</kbd> | Mark file | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Mark all |
+| <kbd>Insert</kbd> / <kbd>Space</kbd> | Mark file (<kbd>Space</kbd>: cursor stays, folders show their size) | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Mark all |
 | <kbd>Alt</kbd>+<kbd>F5</kbd> | Pack | <kbd>Alt</kbd>+<kbd>F9</kbd> | Unpack |
 | <kbd>Alt</kbd>+<kbd>F7</kbd> | Find files | <kbd>Ctrl</kbd>+<kbd>M</kbd> | Multi-rename |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Quick filter | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Folder hotlist |

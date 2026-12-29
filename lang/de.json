@@ -848,5 +848,9 @@
 "Enter opens archives (zip, tar, 7z, rar…) like folders, otherwise with the system program": "Enter öffnet Archive (zip, tar, 7z, rar…) wie Ordner, sonst mit dem Systemprogramm",
 "Go to its folder": "Zum Ordner wechseln",
 "Choose icon…": "Symbol auswählen…",
-"Image file…": "Bilddatei…"
+"Image file…": "Bilddatei…",
+"Browse network (Windows shares)": "Netzwerk durchsuchen (Windows-Freigaben)",
+"Log in": "Anmelden",
+"Name and password for %s:": "Name und Passwort für %s:",
+"Windows shares need GVfs. Please install the packages gvfs, gvfs-smb (gvfs-backends) and gvfs-fuse.": "Windows-Freigaben brauchen GVfs. Bitte die Pakete gvfs, gvfs-smb (gvfs-backends) und gvfs-fuse installieren."
 }

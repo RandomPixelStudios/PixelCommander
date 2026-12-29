@@ -264,8 +264,13 @@ impl PixelApp {
             }
             "cm_Properties" => {
                 let sel = self.ap().selected(false);
-                if sel.is_empty() { let loc = self.ap().location_text(); if let Some(e) = vfs::local_entry(&loc, None) { self.dialogs.push(Dialog::properties(vec![e], self.ap().fs.is_local())); } }
-                else { let l = self.ap().fs.is_local(); self.dialogs.push(Dialog::properties(sel, l)); }
+                let sel = if sel.is_empty() { vfs::local_entry(&self.ap().location_text(), None).into_iter().collect() } else { sel };
+                if sel.is_empty() { return; }
+                if !self.ap().fs.is_local() { self.dialogs.push(Dialog::properties(sel, false)); return; }
+                // the window of the system; the own one only where there is none
+                let (tx, w) = (self.no_properties.0.clone(), self.waker.clone());
+                let paths: Vec<String> = sel.iter().map(|e| e.path.clone()).collect();
+                crate::shell::properties(&paths, move || { let _ = tx.send(sel); w.wake(); });
             }
             "cm_OpenWith" => {
                 let paths: Vec<String> = if self.ap().fs.is_local() { self.ap().selected_paths() } else { vec![] };
@@ -378,6 +383,7 @@ impl PixelApp {
             "cm_AddPathToCmdline" => { let p = self.ap().location_text(); self.cmdline.push_str(&util::shell_quote(&p)); self.cmdline.push(' '); self.cmd_focus = true; }
             "cm_AddFilenameToCmdline" => { if let Some(e) = self.ap().current().filter(|e| !e.is_up()) { let n = util::shell_quote(&e.name); self.cmdline.push_str(&n); self.cmdline.push(' '); self.cmd_focus = true; } }
             "cm_AddPathAndNameToCmdline" => { if let Some(e) = self.ap().current().filter(|e| !e.is_up()) { let n = util::shell_quote(&e.path); self.cmdline.push_str(&n); self.cmdline.push(' '); self.cmd_focus = true; } }
+            "cm_NetworkBrowse" => nav!(self.set_location_checked(a, crate::net::ROOT)),
             "cm_ConnectNetwork" => self.dialogs.push(Dialog::network()),
             "cm_DisconnectNetwork" => {
                 let conns = crate::remote::connections();
@@ -405,7 +411,10 @@ impl PixelApp {
                     let p = app.ap_mut(); p.user_filter = if m.trim().is_empty() || util::Mask::new(&m).is_all() { UserFilter::All } else { UserFilter::Mask(m) }; p.apply();
                 }));
             }
-            "cm_RereadSource" | "cm_RereadF2" => { self.drives_now = true; self.ap_mut().refresh(); }
+            "cm_RereadSource" | "cm_RereadF2" => {
+                self.drives_now = true;
+                if matches!(self.ap().fs, Fs::Network) { crate::net::forget(&self.ap().inner); let l = self.ap().location(); nav!(self.set_location_checked(a, &l)); } else { self.ap_mut().refresh(); }
+            }
             "cm_ConfigShowHidden" => { config::set("show_hidden", !config::b("show_hidden")); config::save(); for s in 0..2 { for p in self.sides[s].tabs.iter_mut() { p.refresh(); } } }
             "cm_OpenNewTab" => { let l = self.ap().location(); nav!(self.add_tab(a, &l, true)); }
             "cm_OpenDirInNewTab" | "cm_OpenDirInNewTabOther" => {
@@ -526,6 +535,8 @@ impl PixelApp {
     fn cmd_delete(&mut self, permanent: bool) {
         let p = self.ap();
         if matches!(p.fs, Fs::Archive(_)) { self.message(&tr("Delete"), &tr("Deleting inside archives is not supported.")); return; }
+        // computers and shares are no folders
+        if matches!(p.fs, Fs::Network) { let a = self.active; self.need_local(a, "Delete"); return; }
         let entries = p.selected(false);
         if entries.is_empty() { return; }
         let row = p.table.cursor;
@@ -559,6 +570,7 @@ impl PixelApp {
         let entries = src.selected(false);
         if entries.is_empty() { return; }
         let dst_side = if same_panel { a } else { 1 - a };
+        for s in [a, dst_side] { if matches!(self.sides[s].cur().fs, Fs::Network) { self.need_local(s, if mv { "Move" } else { "Copy" }); return; } }
         if mv && !(self.need_local(a, "Move") && self.need_local(dst_side, "Move")) { return; }
         let src = self.ap(); let dst = self.sides[dst_side].cur();
         if let Fs::Remote(r) = &dst.fs {

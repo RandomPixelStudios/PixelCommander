@@ -42,6 +42,7 @@ optdepend = wayland: native Wayland support
 optdepend = xdg-utils: open files with default applications
 optdepend = 7zip: 7z archive support
 optdepend = unrar: RAR archive support
+optdepend = gvfs-smb: Windows shares
 INFO
 mkdir -p dist
 OUT="$PWD/dist/$PKG-$VERSION-1-x86_64.pkg.tar.zst"

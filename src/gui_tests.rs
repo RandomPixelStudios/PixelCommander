@@ -567,9 +567,12 @@ fn clipboard_and_command_line() {
     g.key("Ctrl+V"); g.idle(); assert!(g.app.dialogs.is_empty(), "cut files are pasted once: {}", g.message());
     g.key("Tab"); launched::take();
     g.select("a b"); g.key("Ctrl+Enter"); assert_eq!(g.app.cmdline, "'a b' "); g.key("Esc"); g.key("Ctrl+Shift+Enter"); assert_eq!(g.app.cmdline, format!("'{}' ", g.p("l/a b"))); g.key("Esc"); g.key("Ctrl+P"); assert!(g.app.cmdline.starts_with(&g.p("l"))); g.key("Esc"); assert_eq!(g.app.cmdline, "");
-    g.type_text("make x"); g.key("Enter"); assert_eq!(launched::take(), ["sh|make x"]);
+    g.type_text("make x"); g.key("Enter"); assert_eq!(launched::take(), ["xterm|-e|bash|-c|make x; echo; read -p \"[Enter] to close\" _"]);
     g.key("Ctrl+Shift+T"); assert!(launched::take()[0].starts_with("xterm"));
     g.key("Alt+F8"); g.key("Down"); g.key("Enter"); assert_eq!(g.app.cmdline, "make x"); g.key("Esc");
+    g.type_text("gimp x"); g.key("Enter"); assert_eq!(launched::take(), ["sh|gimp x"]);
+    g.type_text("bash"); g.key("Enter"); assert_eq!(launched::take(), ["xterm|-e|bash|-c|bash"]);
+    g.type_text("cmd"); g.key("Enter"); assert_eq!(launched::take(), ["xterm"]);
     g.cmd("cm_FocusCmdLine"); g.type_text("z"); assert_eq!(g.app.cmdline, "z");
 }
 
@@ -819,7 +822,79 @@ fn escape_unmarks_and_ctrl_shift_marks_the_cursor_too() {
     g.app.cmdline = "x".into(); g.key("Esc"); assert_eq!((g.marked().len(), g.app.cmdline.as_str()), (3, ""));
     g.key("Esc"); assert!(g.marked().is_empty());
     g.key("Home"); g.key("Ctrl+Shift+End"); assert_eq!(g.marked(), ["a", "b", "c", "d"]); g.key("Esc");
-    g.select("a"); g.key("Shift+Down"); assert_eq!((g.marked(), g.cur()), (vec!["a".to_string()], "b".into()));
+    g.select("a"); g.key("Shift+Down"); assert_eq!((g.marked(), g.cur()), (vec!["a".to_string(), "b".into()], "b".into()));
+}
+
+#[test]
+fn shift_marks_up_to_the_cursor() {
+    let mut g = Gui::new("shift", &[("l/a", ""), ("l/b", ""), ("l/c", ""), ("l/d", ""), ("l/e", "")]);
+    for mode in ["cm_FullView", "cm_BriefView"] {
+        g.cmd(mode);
+        g.select("b"); g.key("Shift+PgDown"); assert_eq!((g.marked(), g.cur()), (["b", "c", "d", "e"].map(String::from).to_vec(), "e".into()));
+        // back: the marks go with the cursor, also to the other side of the start
+        g.key("Shift+Up"); assert_eq!(g.marked(), ["b", "c", "d"]);
+        g.key("Shift+Home"); assert_eq!(g.marked(), ["a", "b"]);
+        g.key("Esc");
+        // marks from before stay
+        g.select("e"); g.key("Insert"); g.select("a"); g.key("Shift+Down"); g.key("Shift+Down"); assert_eq!(g.marked(), ["a", "b", "c", "e"]);
+        g.key("Shift+Up"); assert_eq!(g.marked(), ["a", "b", "e"]);
+        // a new start after the cursor went on without Shift
+        g.key("Down"); g.key("Down"); g.key("Shift+Up"); assert_eq!(g.marked(), ["a", "b", "c", "d", "e"]);
+        g.key("Esc");
+        g.key("Home"); g.key("Shift+Down"); assert_eq!((g.marked(), g.cur()), (vec!["a".to_string()], "a".into()), "from ..");
+        g.key("Esc");
+    }
+}
+
+#[test]
+fn space_marks_and_stays() {
+    let mut g = Gui::new("spacestay", &[("l/a", ""), ("l/b", ""), ("l/d/x", "12345")]);
+    g.select("a"); g.key("Space"); assert_eq!((g.marked(), g.cur()), (vec!["a".to_string()], "a".into()));
+    g.key("Space"); assert!(g.marked().is_empty());
+    let size = |g: &Gui| g.app.ap().current().and_then(|e| e.dir_size);
+    g.select("d"); g.key("Space"); g.wait("size", |g| size(g) == Some(5)); assert_eq!((g.marked(), g.cur()), (vec!["d".to_string()], "d".into()));
+    // marked again: the size as it is now
+    fs::write(g.p("l/d/y"), "123").unwrap(); g.key("Space"); g.key("Space"); g.wait("new size", |g| size(g) == Some(8));
+    // settings of an older version: switched off once, after that the choice of the user counts
+    fs::create_dir_all(config::config_dir()).unwrap(); fs::write(config::config_file(), r#"{"space_moves_down": true, "setup_done": true, "check_updates_on_start": false}"#).unwrap();
+    config::with_mut(|c| *c = config::Config::reload()); assert!(!config::b("space_moves_down"));
+    config::set("space_moves_down", true); config::save(); config::with_mut(|c| *c = config::Config::reload());
+    g.select("a"); g.key("Space"); assert_eq!(g.cur(), "b");
+}
+
+#[test]
+fn properties_of_the_system_first() {
+    let mut g = Gui::new("props", &[("l/a.sys", ""), ("l/b.sys", ""), ("l/c.txt", "")]);
+    launched::take();
+    g.select("a.sys"); g.key("Insert"); g.key("Insert"); g.key("Alt+Enter");
+    assert_eq!(launched::take(), [format!("properties|{}|{}", g.p("l/a.sys"), g.p("l/b.sys"))]); assert!(g.app.dialogs.is_empty());
+    g.key("Esc"); g.select("c.txt"); g.key("Alt+Enter"); assert_eq!(g.title(), "Properties");
+}
+
+#[test]
+fn windows_shares() {
+    let mut g = Gui::new("shares", &[("net/public/doc/x", ""), ("net/secret/y", ""), ("l/f", "")]);
+    *crate::net::sys::FOLDER.lock().unwrap() = g.p("net");
+    // from the list of computers into a share and up again
+    g.cmd("cm_NetworkBrowse"); g.idle(); assert_eq!((g.names(0), g.here()), (vec!["nas".to_string()], String::new()));
+    g.key("Enter"); g.idle(); assert_eq!(g.names(0), ["public", "secret"]);
+    // computers and shares cannot be deleted or copied
+    g.select("public"); for k in ["F8", "F5", "F6", "Shift+Del"] { g.key(k); assert!(g.message().contains("only available in local folders"), "{k}"); g.done(); }
+    assert!(g.exists("net/public/doc/x"));
+    g.key("Enter"); g.idle(); assert_eq!(g.here(), g.p("net/public"));
+    g.key("Backspace"); g.idle(); assert_eq!((g.names(0).len(), g.cur()), (2, "public".into()));
+    g.key("Backspace"); g.idle(); assert_eq!(g.cur(), "nas"); g.key("Backspace"); assert_eq!(g.cur(), "nas");
+    // typed, with and without cd
+    g.type_text(r"cd \\nas\public\doc"); g.key("Enter"); g.idle(); assert_eq!(g.here(), g.p("net/public/doc"));
+    g.type_text("smb://nas"); g.key("Enter"); g.idle(); assert_eq!(g.names(0), ["public", "secret"]);
+    g.type_text("cd .."); g.key("Enter"); g.idle(); assert_eq!(g.names(0), ["nas"]); g.type_text("cd nas"); g.key("Enter"); g.idle(); assert_eq!(g.names(0), ["public", "secret"]);
+    g.type_text("cd public"); g.key("Enter"); g.idle(); assert_eq!(g.here(), g.p("net/public"));
+    // name and password
+    g.type_text(r"cd \\nas\secret"); g.key("Enter"); g.idle(); assert_eq!(g.title(), "Log in");
+    g.key("Ctrl+A"); g.type_text("anna"); g.key("Tab"); g.type_text("falsch"); g.key("Enter"); g.idle(); assert_eq!(g.title(), "Log in");
+    g.key("Ctrl+A"); g.type_text("anna"); g.key("Tab"); g.type_text("geheim"); g.key("Enter"); g.idle(); assert_eq!((g.here(), g.title().as_str()), (g.p("net/secret"), ""));
+    g.type_text(r"cd \\away"); g.key("Enter"); g.idle(); assert!(g.message().contains("no such server")); g.done();
+    assert_eq!(g.here(), g.p("net/secret"));
 }
 
 #[test]

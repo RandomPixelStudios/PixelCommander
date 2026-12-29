@@ -402,9 +402,11 @@ pub fn drive_letters() -> Vec<Drive> { letters_for(list_drives()) }
 
 /// Give the drives found by [`list_drives`] (which may run on another thread) their letters.
 pub fn letters_for(drives: Vec<(String, String, &'static str)>) -> Vec<Drive> {
+    // the network has no letter
+    let network = crate::net::available().then(|| Drive { letter: String::new(), label: crate::i18n::tr("Network"), path: crate::net::ROOT.into(), icon: "folder-remote" });
     if cfg!(windows) {
         return drives.into_iter().map(|(label, path, icon)| Drive {
-            letter: if label == "~" { String::new() } else { path[..1].to_lowercase() }, label, path, icon }).collect();
+            letter: if label == "~" { String::new() } else { path[..1].to_lowercase() }, label, path, icon }).chain(network).collect();
     }
     let mut mapping = config::get("drive_letters").as_object().cloned().unwrap_or_default();
     let mut used: Vec<String> = mapping.values().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
@@ -424,6 +426,7 @@ pub fn letters_for(drives: Vec<(String, String, &'static str)>) -> Vec<Drive> {
     }
     if changed { config::set("drive_letters", serde_json::Value::Object(mapping)); config::save(); }
     out.sort_by_key(|d| (d.letter.is_empty(), LETTERS.find(&d.letter).unwrap_or(99), d.path.clone()));
+    out.extend(network);
     out
 }
 
@@ -581,7 +584,7 @@ pub fn desktop_dirs(home: &str) -> [String; 5] {
 
 /// Split a Windows command: quotes keep words together, a backslash is an ordinary character. A program path with
 /// spaces also works without quotes if the file exists ("C:\\Program Files\\X\\x.exe -a").
-fn split_windows(s: &str, is_file: &dyn Fn(&str) -> bool) -> Vec<String> {
+pub fn split_windows(s: &str, is_file: &dyn Fn(&str) -> bool) -> Vec<String> {
     let s = s.trim();
     if !s.starts_with('"') {
         let ends = s.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).chain([s.len()]);
@@ -603,7 +606,12 @@ fn split_windows(s: &str, is_file: &dyn Fn(&str) -> bool) -> Vec<String> {
 
 /// Argument line for cmd.exe. It takes away the outer quotes only, so the command keeps its own.
 #[cfg(any(windows, test))]
-fn cmd_line(switch: &str, cmd: &str) -> String { format!("/S {switch} \"{cmd}\"") }
+pub fn cmd_line(switch: &str, cmd: &str) -> String { format!("/S {switch} \"{cmd}\"") }
+/// cmd.exe cannot start in \\server\share; pushd gives the share a drive letter for as long as the window is open.
+#[cfg(any(windows, test))]
+pub fn in_folder(cwd: &str, cmd: &str) -> String { if !is_unc(cwd) { cmd.to_string() } else if cmd.is_empty() { format!("pushd \"{cwd}\"") } else { format!("pushd \"{cwd}\" && {cmd}") } }
+#[cfg(any(windows, test))]
+pub fn is_unc(p: &str) -> bool { p.starts_with("\\\\") }
 
 pub fn split_command(s: &str) -> Vec<String> {
     if cfg!(windows) { return split_windows(s, &|p| Path::new(p).is_file()); }
@@ -707,8 +715,13 @@ pub fn open_terminal(cwd: &str, cmd: Option<&str>, hold: bool) -> bool {
         let Some((exe, rest)) = args.split_first() else { return false };
         let mut c = Command::new(exe);
         // cmd.exe has its own quoting rules, the usual escaping would break commands with quotes
-        match rest { [sw, cmd] if exe == "cmd" => { c.raw_arg(cmd_line(sw, cmd)); } _ => { c.args(rest); } }
-        return c.current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE).spawn().is_ok();
+        match rest {
+            [sw, cmd] if exe == "cmd" => { c.raw_arg(cmd_line(sw, &in_folder(cwd, cmd))); }
+            [sw] if exe == "cmd" && is_unc(cwd) => { c.raw_arg(cmd_line(sw, &in_folder(cwd, ""))); }
+            _ => { c.args(rest); }
+        }
+        if exe != "cmd" || !is_unc(cwd) { c.current_dir(cwd); }
+        return c.creation_flags(CREATE_NEW_CONSOLE).spawn().is_ok();
     }
     #[allow(unreachable_code)]
     spawn_detached(&args, Some(cwd)).is_ok()
@@ -783,6 +796,7 @@ mod tests {
         assert_eq!(split_windows(r#""C:\Program Files\N\n.exe" -x "a b" c"#, none), [r"C:\Program Files\N\n.exe", "-x", "a b", "c"]);
         assert_eq!(split_windows(r"C:\Program Files\N\n.exe -x", &|p| p == r"C:\Program Files\N\n.exe"), [r"C:\Program Files\N\n.exe", "-x"]);
         assert_eq!(split_windows("notepad", none), ["notepad"]);
+        assert_eq!((in_folder(r"C:\x", "dir"), in_folder(r"\\nas\a b", "dir"), in_folder(r"\\nas\x", "")), ("dir".into(), r#"pushd "\\nas\a b" && dir"#.into(), r#"pushd "\\nas\x""#.into()));
         assert_eq!(cmd_line("/C", r#""a b.exe" "c d""#), r#"/S /C ""a b.exe" "c d"""#);
     }
     #[test]

@@ -81,7 +81,9 @@ impl ResultFs {
 }
 
 #[derive(Clone)]
-pub enum Fs { Local, Archive(Rc<ArchiveFs>), Results(Rc<ResultFs>), Remote(Rc<RemoteFs>) }
+pub enum Fs { Local, Archive(Rc<ArchiveFs>), Results(Rc<ResultFs>), Remote(Rc<RemoteFs>),
+    /// The computers in the network, or the shares of one of them. The folders in a share are `Local`.
+    Network }
 
 impl Fs {
     pub fn is_local(&self) -> bool { matches!(self, Fs::Local | Fs::Results(_)) }
@@ -92,6 +94,7 @@ impl Fs {
             Fs::Archive(a) => a.list(inner, show_hidden),
             Fs::Results(r) => Ok(r.list()),
             Fs::Remote(r) => r.list(inner, show_hidden),
+            Fs::Network => crate::net::list(inner),
         }
     }
     pub fn display(&self, inner: &str) -> String {
@@ -100,6 +103,7 @@ impl Fs {
             Fs::Archive(a) => a.display(inner),
             Fs::Results(r) => format!("[{}: {}]", r.title, r.paths.len()),
             Fs::Remote(r) => r.display(inner),
+            Fs::Network => crate::net::location_of(inner),
         }
     }
     pub fn parent(&self, inner: &str) -> String {
@@ -107,7 +111,7 @@ impl Fs {
             Fs::Local => util::parent_dir(inner),
             Fs::Archive(_) => inner.trim_matches('/').rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default(),
             Fs::Remote(_) => remote::parent(inner),
-            Fs::Results(_) => String::new(),
+            Fs::Results(_) | Fs::Network => String::new(),
         }
     }
 }
@@ -145,6 +149,12 @@ pub fn resolve(location: &str) -> Result<(Fs, String), String> {
         return RESULTS.with(|r| r.borrow().iter().find(|x| x.id == id).cloned()).map(|r| (Fs::Results(r), String::new())).ok_or_else(|| location.to_string());
     }
     if is_url(location) { return remote::resolve(location).map(|(r, i)| (Fs::Remote(r), i)); }
+    if let Some(p) = crate::net::parse(location) { return crate::net::resolve(&p); }
+    resolve_path(location)
+}
+
+/// The same for a path of this computer (also \\server\share on Windows).
+pub fn resolve_path(location: &str) -> Result<(Fs, String), String> {
     let mut loc = util::expand_user(location);
     if !util::is_abs(&loc) { loc = std::env::current_dir().map(|d| util::join(&d.to_string_lossy(), &loc)).unwrap_or(loc); }
     let loc = util::normpath(&loc);
@@ -172,5 +182,5 @@ pub fn resolve(location: &str) -> Result<(Fs, String), String> {
 }
 
 pub fn location_of(fs: &Fs, inner: &str) -> String {
-    match fs { Fs::Local => inner.to_string(), Fs::Archive(_) | Fs::Remote(_) => fs.display(inner), Fs::Results(r) => format!("results://{}", r.id) }
+    match fs { Fs::Local => inner.to_string(), Fs::Archive(_) | Fs::Remote(_) | Fs::Network => fs.display(inner), Fs::Results(r) => format!("results://{}", r.id) }
 }

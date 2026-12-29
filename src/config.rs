@@ -59,13 +59,13 @@ fn defaults() -> Map<String, Value> {
         "show_drivebuttons": true, "show_dotdot": true, "natural_sort": true, "case_sensitive_sort": false, "alt_rows": false,
         "col_ext": true, "col_size": true, "col_date": true, "col_attr": true, "theme": "system", "color_mark": "",
         "color_text": "", "color_bg": "", "color_cursor": "", "color_cursor_text": "", "confirm_exit": false,
-        "check_updates_on_start": true, "confirm_drop": true, "dblclick_up": true, "space_moves_down": true,
+        "check_updates_on_start": true, "confirm_drop": true, "dblclick_up": true, "space_moves_down": false,
         "use_internal_editor": true, "editor_wrap": false, "editor_line_numbers": true, "editor_tab_width": 4,
         "editor_font_size": 0, "lister_wrap": true, "lister_line_numbers": false, "lister_font_size": 0,
         "image_strip": false, "image_info": false, "image_enlarge": false, "slideshow_seconds": 5, "start_left": "", "start_right": "", "drive_letters": {},
         "qs_mode_v2": false, "qs_show_dialog": true, "qs_match_begin": true, "qs_match_end": false, "qs_filter": false,
         "qs_kind": "both", "select_all_dirs": true, "select_group_dirs": false, "plusminus_main": true,
-        "internal_image_viewer": true, "enter_opens_archives": true, "language": "", "net_history": [], "select_history": [],
+        "internal_image_viewer": true, "enter_opens_archives": true, "language": "", "net_history": [], "net_servers": [], "select_history": [],
     });
     match v { Value::Object(m) => m, _ => unreachable!() }
 }
@@ -116,6 +116,8 @@ impl Config {
         let mut c = Config { data, dirty: Default::default() };
         if !c.b("qs_alt_only") { c.set("quicksearch_mode", "alt"); c.set("qs_alt_only", true); }
         if !c.b("qs_tc_dialog") { c.set("qs_show_dialog", true); c.set("qs_tc_dialog", true); }
+        // it was on for everybody and is stored in every old file
+        if !c.b("space_stays") { c.set("space_moves_down", false); c.set("space_stays", true); }
         if cfg!(windows) {
             if c.s("editor").is_empty() { c.set("editor", "notepad"); }
             if c.s("terminal").is_empty() { c.set("terminal", "cmd"); }

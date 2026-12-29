@@ -848,5 +848,9 @@
 "Enter opens archives (zip, tar, 7z, rar…) like folders, otherwise with the system program": "Intro abre los archivos comprimidos (zip, tar, 7z, rar…) como carpetas; si no, con el programa del sistema",
 "Go to its folder": "Ir a su carpeta",
 "Choose icon…": "Elegir icono…",
-"Image file…": "Archivo de imagen…"
+"Image file…": "Archivo de imagen…",
+"Browse network (Windows shares)": "Explorar la red (recursos compartidos de Windows)",
+"Log in": "Iniciar sesión",
+"Name and password for %s:": "Nombre y contraseña para %s:",
+"Windows shares need GVfs. Please install the packages gvfs, gvfs-smb (gvfs-backends) and gvfs-fuse.": "Los recursos compartidos de Windows necesitan GVfs. Instale los paquetes gvfs, gvfs-smb (gvfs-backends) y gvfs-fuse."
 }

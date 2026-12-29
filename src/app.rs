@@ -54,10 +54,14 @@ pub struct PixelApp {
     pub bar_menu: Option<usize>,
     /// Files no program could be found for.
     pub open_failed: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
+    /// Entries the system has no properties window for: the own one is shown.
+    pub no_properties: (std::sync::mpsc::Sender<Vec<Entry>>, std::sync::mpsc::Receiver<Vec<Entry>>),
 }
 
 pub const LIST_ID: Id = Id(0x5ce1_1157);
 pub const CMD_ID: Id = Id(0xc0ff_ee11);
+
+const READING: &str = "Reading folder…";
 
 /// `PC_DEBUG` is set (looked up once, not in every frame).
 fn debug() -> bool { static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *D.get_or_init(|| std::env::var_os("PC_DEBUG").is_some()) }
@@ -68,7 +72,7 @@ impl PixelApp {
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
             clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_now: false, drives_rx: None, update_check: None,
             update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now(), cmd_history: false, win_size: (0.0, 0.0), maximized: false,
-            menu: Default::default(), bar: Default::default(), bar_menu: None, open_failed: std::sync::mpsc::channel() };
+            menu: Default::default(), bar: Default::default(), bar_menu: None, open_failed: std::sync::mpsc::channel(), no_properties: std::sync::mpsc::channel() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
             let key = app.sides[s].key;
@@ -84,7 +88,9 @@ impl PixelApp {
                 active = tabs.iter().position(|t| t["location"] == start.as_str()).unwrap_or_else(|| { tab["location"] = start.into(); tabs.push(tab); tabs.len() - 1 });
             }
             for t in &tabs {
-                let loc = t.get("location").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let mut loc = t.get("location").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                // looking for computers takes too long for the start
+                if crate::net::parse(&loc).is_some_and(|p| p.share.is_empty()) { loc = util::home_str(); }
                 let mut p = app.new_panel();
                 let text = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
                 p.locked = t["locked"] == true;
@@ -210,6 +216,7 @@ impl PixelApp {
         while let Ok(p) = self.open_failed.1.try_recv() {
             self.dialogs.push(Dialog::confirm(&tr("Open"), &crate::trf!("No program is set up for this file type:\n%s\n\nChoose a program?", p), false, move |app, _| app.dialogs.push(Dialog::open_with(vec![p]))));
         }
+        while let Ok(e) = self.no_properties.1.try_recv() { self.dialogs.push(Dialog::properties(e, true)); }
         for s in 0..2 { if self.sides[s].cur_mut().poll() { ui.repaint(); } }
         self.poll_drives();
         ui.repaint_after(Duration::from_millis(1000));
@@ -378,6 +385,7 @@ impl PixelApp {
     }
 
     pub fn go_drive(&mut self, ui: &mut Ui, s: usize, path: &str) {
+        if path == crate::net::ROOT { if let Err(e) = self.set_location_checked(s, path) { self.error(&e); } self.focus_list(ui); return; }
         // remember the last folder per drive and side
         thread_local! { static LAST: std::cell::RefCell<std::collections::HashMap<(usize, String), String>> = Default::default(); }
         let cur = self.sides[s].cur().local_dir().unwrap_or_default();
@@ -528,7 +536,12 @@ impl PixelApp {
     /// Folders on a server and large archives take long to read: that happens in the background with a progress window,
     /// the panel changes afterwards. False: can be opened right away.
     fn read_in_background(&mut self, s: usize, loc: &str, select: Option<&str>) -> bool {
-        const TITLE: &str = "Reading folder…";
+        const TITLE: &str = READING;
+        if let Some(p) = crate::net::parse(loc) {
+            if crate::net::is_ready(&p) { return false; }
+            self.read_network(s, p, select.map(String::from), None);
+            return true;
+        }
         let (spec, arc) = if crate::vfs::is_url(loc) { (crate::remote::parse_url(loc).ok(), None) } else { (None, crate::vfs::archive_in(loc)) };
         let arc = arc.filter(|a| std::fs::metadata(a).is_ok_and(|m| m.len() > 2_000_000) && !crate::archive::is_cached(a));
         let spec = spec.filter(|(sp, inner)| !crate::remote::is_ready(sp, inner));
@@ -564,6 +577,36 @@ impl PixelApp {
             }, move |app, _| if let Some((a, mt)) = slot.lock().unwrap().take() { crate::archive::put(a, mt); open(app); });
         }
         true
+    }
+    /// Ask the network for the computers, for the shares of a computer or for the folder of a share, then go there.
+    fn read_network(&mut self, s: usize, p: crate::net::Place, select: Option<String>, login: Option<crate::net::Login>) {
+        use crate::net::{self, NetError};
+        if self.jobs.iter().any(|j| j.0.title == tr(READING)) { return; }
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let (out, place, name) = (slot.clone(), p.clone(), p.name());
+        self.start_task(READING, 0, move |step| {
+            // a computer that does not answer takes long: "Cancel" does not wait for it
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || { let _ = tx.send(net::fetch(&place, login.as_ref())); });
+            loop {
+                step(&name, 0)?;
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(r) => { *out.lock().unwrap() = Some(r); return Ok(String::new()); }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }, move |app, _| {
+            let Some(r) = slot.lock().unwrap().take() else { return };
+            match r {
+                Ok(found) => { net::give(&p, found); if let Err(e) = app.set_location_select(s, &p.location(), select.as_deref()) { app.error(&e); } }
+                Err(NetError::Login) => {
+                    let user = std::env::var("USER").unwrap_or_default();
+                    app.dialogs.push(Dialog::login(&crate::trf!("Name and password for %s:", p.name()), &user, move |app, l| app.read_network(s, p, select, Some(l))));
+                }
+                Err(e) => { let m = net::error_text(&e); if !m.is_empty() { app.error(&format!("{}\n\n{m}", p.name())); } }
+            }
+        });
     }
     /// Go to an entry of the history of the active tab.
     pub fn hist_jump(&mut self, s: usize, i: usize) {
@@ -607,18 +650,19 @@ impl PixelApp {
         self.cmdline.clear();
         self.focus_list(ui);
         let cwd = self.ap().cwd();
-        if let Some(rest) = cmd.strip_prefix("cd ").or(if cmd == "cd" { Some("") } else { None }) {
-            let target = if rest.trim().is_empty() { util::home_str() } else { rest.trim().trim_matches('"').to_string() };
+        if let Some(folder) = crate::shell::cd_folder(&cmd) {
+            let target = if folder.is_empty() { util::home_str() } else { folder };
             let a = self.active;
             if let Err(e) = self.set_location_checked(a, &target) { self.error(&e); }
             return;
         }
         if cmd.starts_with("cm_") && commands::label(&cmd).is_some() { self.run_cmd(ui, &cmd); return; }
         if in_terminal { util::open_terminal(&cwd, Some(&cmd), true); return; }
+        if crate::net::parse(cmd.trim_matches('"')).is_some() { let a = self.active; if let Err(e) = self.set_location_checked(a, cmd.trim_matches('"')) { self.error(&e); } return; }
         // a folder name: go there
         let p = if util::is_abs(&util::expand_user(&cmd)) { util::expand_user(&cmd) } else { util::join(&cwd, &cmd) };
         if std::path::Path::new(&p).is_dir() { let a = self.active; if let Err(e) = self.set_location_checked(a, &p) { self.error(&e); } return; }
-        if let Err(e) = util::run_shell(&cmd, &cwd) { self.error(&e); }
+        if let Err(e) = crate::shell::run_typed(&cmd, &cwd) { self.error(&e); }
         ui.repaint_after(Duration::from_millis(400));
     }
 
@@ -721,7 +765,8 @@ impl PixelApp {
             let p = self.ap_mut();
             if let Some(e) = p.current().cloned()
                 && !e.is_up() {
-                    if e.is_dir && e.dir_size.is_none() && (p.fs.is_local() || matches!(p.fs, Fs::Remote(_))) { p.calc_dir_sizes(vec![e.name.clone()]); }
+                    // marking a folder tells its size, as it is now
+                    if e.is_dir && (e.dir_size.is_none() || !p.marked.contains(&e.name)) && (p.fs.is_local() || matches!(p.fs, Fs::Remote(_))) { p.calc_dir_sizes(vec![e.name.clone()]); }
                     let r = p.table.cursor; p.toggle_mark(r, None);
                     if config::b("space_moves_down") { p.select_row(r + 1); }
                 }
@@ -731,7 +776,7 @@ impl PixelApp {
         // Shift+cursor / Ctrl+Shift+cursor marks
         for k in [Key::Up, Key::Down, Key::PageUp, Key::PageDown, Key::Home, Key::End] {
             let cs = Mods { ctrl: true, shift: true, ..none };
-            // Shift leaves the row the cursor stops at unmarked, Ctrl+Shift marks it too
+            // Shift takes marks back when the cursor returns, Ctrl+Shift only adds
             let all = ui.key(k, cs);
             if all || ui.key(k, shift) {
                 let p = self.ap_mut();
@@ -743,10 +788,7 @@ impl PixelApp {
                 let page = if p.mode == Mode::Full { p.full_rows.saturating_sub(1).max(1) } else { let n = p.brief_rows * p.brief_cols; if thumbs { n } else { n.saturating_sub(1) }.max(1) };
                 let target = match k { Key::Up => row.saturating_sub(step), Key::Down => row + step, Key::Home => 0, Key::End => n - 1, Key::PageUp => row.saturating_sub(page), _ => row + page }.min(n - 1);
                 if all { for r in row.min(target)..=row.max(target) { p.toggle_mark(r, Some(true)); } p.select_row(target); return; }
-                let st = p.current().filter(|e| !e.is_up()).map(|e| !p.marked.contains(&e.name));
-                let rng: Vec<usize> = if step == 1 && matches!(k, Key::Up | Key::Down) { vec![row] } else if target > row { (row..target).collect() } else { (target + 1..=row).collect() };
-                for r in rng { p.toggle_mark(r, Some(st.unwrap_or(true))); }
-                p.select_row(target);
+                p.mark_to(target);
                 return;
             }
         }

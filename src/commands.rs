@@ -30,6 +30,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("cm_LeftOpenDrives", "Drive list left", "Alt+F1", "commands"), ("cm_RightOpenDrives", "Drive list right", "Alt+F2", "commands"),
     ("cm_CmdLineHistory", "Command line history", "Alt+F8", "commands"), ("cm_AddPathToCmdline", "Path to command line", "Ctrl+P", "commands"),
     ("cm_AddFilenameToCmdline", "File name to command line", "Ctrl+Return", "commands"), ("cm_AddPathAndNameToCmdline", "Path+name to command line", "Ctrl+Shift+Return", "commands"),
+    ("cm_NetworkBrowse", "Browse network (Windows shares)", "", "net"),
     ("cm_ConnectNetwork", "Network connection (SFTP/FTP/SMB/WebDAV)…", "Ctrl+F", "net"), ("cm_DisconnectNetwork", "Disconnect network connection…", "Ctrl+Shift+F", "net"),
     ("cm_BriefView", "Brief", "Ctrl+F1", "view"), ("cm_FullView", "Full", "Ctrl+F2", "view"), ("cm_ThumbnailsView", "Thumbnails", "Ctrl+Shift+F1", "view"),
     ("cm_TreeView", "Folder tree", "Ctrl+F8", "view"), ("cm_QuickView", "Quick view", "Ctrl+Q", "view"), ("cm_SortByName", "Sort by name", "Ctrl+F3", "view"),
