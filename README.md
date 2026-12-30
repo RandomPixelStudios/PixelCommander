@@ -239,6 +239,8 @@ Press <kbd>F1</kbd> in the app for the complete list. Every shortcut can be chan
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quick view | <kbd>Ctrl</kbd>+<kbd>U</kbd> | Swap panels |
 | <kbd>Shift</kbd>+<kbd>F2</kbd> | Compare folders | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Network connection |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Terminal here | <kbd>Ctrl</kbd>+<kbd>H</kbd> | Show hidden files |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> / <kbd>Alt</kbd>+<kbd>Enter</kbd> | Properties (window of the system) | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Run as administrator |
+| <kbd>Ctrl</kbd>+<kbd>J</kbd> | File name to command line | | |
 
 </details>
 

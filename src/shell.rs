@@ -41,6 +41,55 @@ pub fn properties(paths: &[String], failed: impl FnOnce() + Send + 'static) {
 #[cfg(test)]
 pub fn properties(paths: &[String], failed: impl FnOnce() + Send + 'static) { if paths.iter().all(|p| p.ends_with(".sys")) { util::launched::add(format!("properties|{}", paths.join("|"))); } else { failed(); } }
 
+// ---------------------------------------------------------------- administrator
+
+/// Program and arguments Windows starts with the rights of an administrator for a file. None: it cannot be run.
+#[cfg(any(windows, test))]
+fn admin_call(path: &str) -> Option<(String, String)> {
+    let l = path.to_lowercase();
+    let is = |e: &[&str]| e.iter().any(|e| l.ends_with(e));
+    // these two know no "runas" themselves
+    if is(&[".msi"]) { return Some(("msiexec.exe".into(), format!("/i \"{path}\""))); }
+    if is(&[".ps1"]) { return Some(("powershell.exe".into(), format!("-NoExit -File \"{path}\""))); }
+    is(&[".exe", ".bat", ".cmd", ".com", ".msc", ".lnk"]).then(|| (path.to_string(), String::new()))
+}
+
+pub fn can_run_as_admin(path: &str) -> bool {
+    #[cfg(windows)] { admin_call(path).is_some() }
+    #[cfg(not(windows))] { util::is_executable_file(path) }
+}
+
+/// Windows asks for permission in its own window; `failed` gets the message if the start fails, but not when the user
+/// says no. It runs on another thread, because the question blocks until it is answered.
+#[cfg(all(windows, not(test)))]
+pub fn run_as_admin(path: &str, failed: impl FnOnce(String) + Send + 'static) {
+    use windows::{core::{w, HSTRING}, Win32::{Foundation::{GetLastError, ERROR_CANCELLED, HWND}, System::Com::*, UI::{Shell::ShellExecuteW, WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL}}}};
+    let path = path.replace('/', "\\");
+    let Some((file, args)) = admin_call(&path) else { return };
+    // with the window as owner the question comes to the front
+    let owner = unsafe { GetForegroundWindow() }.0 as usize;
+    std::thread::spawn(move || {
+        let (f, a, d) = (HSTRING::from(&file), HSTRING::from(&args), HSTRING::from(util::parent_dir(&path)));
+        let error = unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let r = ShellExecuteW(Some(HWND(owner as *mut _)), w!("runas"), &f, &a, &d, SW_SHOWNORMAL);
+            let e = GetLastError();
+            if com { CoUninitialize(); }
+            // above 32 means started
+            if r.0 as usize > 32 || e == ERROR_CANCELLED { return; }
+            // some errors are only in the result
+            if e.0 != 0 { e.0 } else { r.0 as u32 }
+        };
+        failed(format!("{path}\n\n{}", std::io::Error::from_raw_os_error(error as i32)));
+    });
+}
+
+/// In a terminal, where sudo asks for the password.
+#[cfg(any(not(windows), test))]
+pub fn run_as_admin(path: &str, failed: impl FnOnce(String) + Send + 'static) {
+    if let Err(e) = terminal(&util::parent_dir(path), Some(&format!("sudo -- {}", util::shell_quote(path))), true) { failed(e); }
+}
+
 // ---------------------------------------------------------------- command line
 
 /// What a program needs: its own window, a console, or it is not known.
@@ -196,6 +245,15 @@ mod tests {
         for c in ["bash", "fish"] { assert_eq!(lin(c), close, "{c}"); }
         for c in ["ls -l", "make x", "bash x.sh", "mkdir a && ls"] { assert_eq!(lin(c), hold, "{c}"); }
         for c in ["gimp a.png", "mkdir a", "make &"] { assert_eq!(lin(c), Start::Hidden, "{c}"); }
+    }
+    #[test]
+    fn programs_for_the_administrator() {
+        let c = |p: &str| admin_call(p);
+        let own = |p: &str| Some((p.to_string(), String::new()));
+        for p in [r"C:\a b\Setup.EXE", r"C:\x.bat", r"C:\x.lnk", r"C:\compmgmt.msc"] { assert_eq!(c(p), own(p)); }
+        assert_eq!(c(r"C:\a b\x.msi"), Some(("msiexec.exe".into(), r#"/i "C:\a b\x.msi""#.into())));
+        assert_eq!(c(r"C:\a b\x.ps1"), Some(("powershell.exe".into(), r#"-NoExit -File "C:\a b\x.ps1""#.into())));
+        assert_eq!((c(r"C:\x.txt"), c(r"C:\exe")), (None, None));
     }
     #[test]
     fn typed_cd() {

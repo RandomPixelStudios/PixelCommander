@@ -859,5 +859,8 @@
 "Same date, different": "Gleiches Datum, verschieden",
 "Equal": "Gleich",
 "Include subfolders": "Mit Unterordnern",
-"No computers were found in the network. A computer can also be opened by its name: type \\\\server into the command line.": "Im Netzwerk wurden keine Computer gefunden. Ein Computer lässt sich auch über seinen Namen öffnen: \\\\server in die Befehlszeile eingeben."
+"No computers were found in the network. A computer can also be opened by its name: type \\\\server into the command line.": "Im Netzwerk wurden keine Computer gefunden. Ein Computer lässt sich auch über seinen Namen öffnen: \\\\server in die Befehlszeile eingeben.",
+"Run as administrator": "Als Administrator ausführen",
+"This is not a program:\n%s": "Das ist kein Programm:\n%s",
+"Properties (Alt+Enter)": "Eigenschaften (Alt+Enter)"
 }

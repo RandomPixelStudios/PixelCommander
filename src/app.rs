@@ -56,6 +56,8 @@ pub struct PixelApp {
     pub open_failed: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     /// Entries the system has no properties window for: the own one is shown.
     pub no_properties: (std::sync::mpsc::Sender<Vec<Entry>>, std::sync::mpsc::Receiver<Vec<Entry>>),
+    /// Messages of programs that could not be started, from other threads.
+    pub errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
 }
 
 pub const LIST_ID: Id = Id(0x5ce1_1157);
@@ -72,7 +74,7 @@ impl PixelApp {
             cmdline: String::new(), cmd_focus: false, dialogs: vec![], jobs: vec![], quick_view: false, splitter: 0.5, win: Windows::default(),
             clipboard_cut: None, drag: None, ext_drag: false, tab_hover: None, next_tab_id: 1, drives: util::drive_letters(), drives_at: std::time::Instant::now(), drives_now: false, drives_rx: None, update_check: None,
             update_manual: false, theme_applied: String::new(), saved_tabs: String::new(), saved_at: std::time::Instant::now(), cmd_history: false, win_size: (0.0, 0.0), maximized: false,
-            menu: Default::default(), bar: Default::default(), bar_menu: None, open_failed: std::sync::mpsc::channel(), no_properties: std::sync::mpsc::channel() };
+            menu: Default::default(), bar: Default::default(), bar_menu: None, open_failed: std::sync::mpsc::channel(), no_properties: std::sync::mpsc::channel(), errors: std::sync::mpsc::channel() };
         if let Some(s) = config::get("splitter").as_f64() && s > 0.05 && s < 0.95 { app.splitter = s as f32; }
         for s in 0..2 {
             let key = app.sides[s].key;
@@ -217,6 +219,7 @@ impl PixelApp {
             self.dialogs.push(Dialog::confirm(&tr("Open"), &crate::trf!("No program is set up for this file type:\n%s\n\nChoose a program?", p), false, move |app, _| app.dialogs.push(Dialog::open_with(vec![p]))));
         }
         while let Ok(e) = self.no_properties.1.try_recv() { self.dialogs.push(Dialog::properties(e, true)); }
+        while let Ok(m) = self.errors.1.try_recv() { self.error(&m); }
         for s in 0..2 { if self.sides[s].cur_mut().poll() { ui.repaint(); } }
         self.poll_drives();
         ui.repaint_after(Duration::from_millis(1000));

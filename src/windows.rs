@@ -379,6 +379,7 @@ impl Search {
         let in_list = ui.focused_id() == Some(list_id) && !self.results.is_empty();
         let r1 = ui.combo_edit(Id::new(("s-mask", self.id)), r, &mut self.mask, &h);
         let r = crate::dialogs::row(ui, &tr("Search in:"), lw);
+        crate::dialogs::path_keys(ui, Id::new(("s-dir", self.id)), &self.dir);
         let r2 = ui.text_edit(Id::new(("s-dir", self.id)), r, &mut self.dir);
         let r = crate::dialogs::row(ui, &tr("Containing text:"), lw);
         let r3 = ui.text_edit(Id::new(("s-text", self.id)), r, &mut self.text);
@@ -823,6 +824,7 @@ impl Sync {
             }
         }
         let (old_l, old_r) = (self.left.clone(), self.right.clone());
+        for (n, t) in [("sy-l", &self.left), ("sy-r", &self.right)] { crate::dialogs::path_keys(ui, Id::new((n, self.id)), t); }
         ui.text_edit(Id::new(("sy-l", self.id)), c[0], &mut self.left);
         if ui.button(c[1], "⇄").clicked && self.busy.is_none() { std::mem::swap(&mut self.left, &mut self.right); self.forget(); }
         ui.text_edit(Id::new(("sy-r", self.id)), c[2], &mut self.right);

@@ -153,12 +153,15 @@ fn locked_tab_returns_to_its_folder() {
     // folder changes stay in the tab as long as it is open, also when the other panel is used
     g.select("deep"); g.key("Enter"); g.key("Tab"); g.key("Tab"); g.frame();
     assert_eq!((here(&g), g.tabs(0).len()), (g.p("l/sub/deep"), 2));
+    // the tab shows that it is not in its folder, until it is back there
+    assert!(g.find("+* sub").is_some()); g.key("Backspace"); g.frame(); assert!(g.find("+* sub").is_none() && g.find("+ sub").is_some());
+    g.select("deep"); g.key("Enter"); g.frame();
     // with the keyboard
     g.key("Ctrl+Tab"); g.frame(); assert_eq!(here(&g), other);
     g.key("Ctrl+Tab"); g.frame(); assert_eq!(here(&g), sub);
     // with the mouse
     g.select("deep"); g.key("Enter"); g.frame(); assert!(g.click("other")); g.frame(); assert_eq!(here(&g), other);
-    assert!(!g.shows("+ deep"), "the tab keeps the name of its folder"); assert!(g.click("+ sub")); g.frame(); assert_eq!(here(&g), sub);
+    assert!(!g.shows("+ deep"), "the tab keeps the name of its folder"); assert!(g.click("+* sub")); g.frame(); assert_eq!(here(&g), sub);
     // it is saved together with the folder
     g.select("deep"); g.key("Enter");
     let t = &g.app.tabs_state()[0]["tabs"][1];
@@ -566,7 +569,7 @@ fn clipboard_and_command_line() {
     g.key("Tab"); g.select("c"); g.key("Ctrl+X"); g.key("Tab"); g.key("Ctrl+V"); g.idle(); assert!(!g.exists("l/c") && g.exists("r/c"));
     g.key("Ctrl+V"); g.idle(); assert!(g.app.dialogs.is_empty(), "cut files are pasted once: {}", g.message());
     g.key("Tab"); launched::take();
-    g.select("a b"); g.key("Ctrl+Enter"); assert_eq!(g.app.cmdline, "'a b' "); g.key("Esc"); g.key("Ctrl+Shift+Enter"); assert_eq!(g.app.cmdline, format!("'{}' ", g.p("l/a b"))); g.key("Esc"); g.key("Ctrl+P"); assert!(g.app.cmdline.starts_with(&g.p("l"))); g.key("Esc"); assert_eq!(g.app.cmdline, "");
+    g.select("a b"); g.key("Ctrl+J"); assert_eq!(g.app.cmdline, "'a b' "); g.key("Esc"); g.key("Ctrl+Shift+Enter"); assert_eq!(g.app.cmdline, format!("'{}' ", g.p("l/a b"))); g.key("Esc"); g.key("Ctrl+P"); assert!(g.app.cmdline.starts_with(&g.p("l"))); g.key("Esc"); assert_eq!(g.app.cmdline, "");
     g.type_text("make x"); g.key("Enter"); assert_eq!(launched::take(), ["xterm|-e|bash|-c|make x; echo; read -p \"[Enter] to close\" _"]);
     g.key("Ctrl+Shift+T"); assert!(launched::take()[0].starts_with("xterm"));
     g.key("Alt+F8"); g.key("Down"); g.key("Enter"); assert_eq!(g.app.cmdline, "make x"); g.key("Esc");
@@ -887,11 +890,27 @@ fn space_marks_and_stays() {
 
 #[test]
 fn properties_of_the_system_first() {
-    let mut g = Gui::new("props", &[("l/a.sys", ""), ("l/b.sys", ""), ("l/c.txt", "")]);
+    let mut g = Gui::new("props", &[("l/a.sys", ""), ("l/b.sys", ""), ("l/c.txt", ""), ("l/d.sys/", "")]);
     launched::take();
     g.select("a.sys"); g.key("Insert"); g.key("Insert"); g.key("Alt+Enter");
     assert_eq!(launched::take(), [format!("properties|{}|{}", g.p("l/a.sys"), g.p("l/b.sys"))]); assert!(g.app.dialogs.is_empty());
-    g.key("Esc"); g.select("c.txt"); g.key("Alt+Enter"); assert_eq!(g.title(), "Properties");
+    g.key("Esc"); g.select("c.txt"); g.key("Alt+Enter"); assert_eq!(g.title(), "Properties"); g.key("Esc");
+    // Ctrl+Enter too, also for a folder
+    g.select("d.sys"); g.key("Ctrl+Enter"); assert_eq!(launched::take(), [format!("properties|{}", g.p("l/d.sys"))]);
+    g.key("Menu"); assert!(g.shows("Ctrl+Enter")); g.click("Properties…"); assert_eq!(launched::take().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_as_administrator() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut g = Gui::new("admin", &[("l/run it.sh", "#!/bin/sh\n"), ("l/doc.txt", "x")]);
+    fs::set_permissions(g.p("l/run it.sh"), fs::Permissions::from_mode(0o755)).unwrap(); launched::take();
+    g.select("doc.txt"); g.key("Menu"); assert!(!g.shows("Run as administrator")); g.key("Esc");
+    g.key("Ctrl+Alt+Enter"); assert_eq!(g.title(), "Run as administrator"); g.key("Esc"); assert!(launched::take().is_empty());
+    g.select("run it.sh"); g.key("Menu"); assert!(g.click("Run as administrator"));
+    let l = launched::take(); assert!(l.len() == 1 && l[0].contains(&format!("sudo -- '{}'", g.p("l/run it.sh"))), "{l:?}");
+    g.key("Ctrl+Alt+Enter"); assert_eq!(launched::take(), l);
 }
 
 #[test]
@@ -938,8 +957,8 @@ fn tabs_can_be_renamed() {
 fn a_tab_with_changed_folder_keeps_the_name_of_the_locked_one() {
     let mut g = Gui::new("tablock", &[("l/sub/deep/x", ""), ("l/other/", "")]);
     g.key("Ctrl+T"); g.select("sub"); g.key("Enter"); g.cmd("cm_LockTabNav"); g.select("deep"); g.key("Enter");
-    assert_eq!((g.here(), g.app.ap().tab_title()), (g.p("l/sub/deep"), "+ sub".into()));
-    g.key("Ctrl+Tab"); g.frame(); assert!(g.shows("+ sub"));
+    assert_eq!((g.here(), g.app.ap().tab_title()), (g.p("l/sub/deep"), "+* sub".into()));
+    g.key("Ctrl+Tab"); g.frame(); assert!(g.shows("+* sub"));
     g.key("Ctrl+Tab"); g.frame(); assert_eq!(g.here(), g.p("l/sub"));
 }
 
@@ -1023,6 +1042,24 @@ fn f5_selects_the_parts_of_a_path() {
             g.done();
         }
     }
+}
+
+#[test]
+fn f5_and_f6_select_the_parts_of_a_name_while_renaming() {
+    let mut g = Gui::new("f6ren", &[("l/a.b.txt", "1"), ("l/dir.x/", ""), ("l/plain", "")]);
+    for mode in ["cm_FullView", "cm_BriefView", "cm_ThumbnailsView"] {
+        g.cmd(mode);
+        for (name, n, want) in [("a.b.txt", 0, "X.txt"), ("a.b.txt", 1, "a.b.X"), ("a.b.txt", 2, "X"), ("a.b.txt", 3, "X.txt"), ("dir.x", 1, "X"), ("plain", 1, "X")] {
+            for key in ["F5", "F6"] {
+                g.select(name); g.key("Shift+F6"); for _ in 0..n { g.key(key); }
+                assert!(g.app.dialogs.is_empty()); g.type_text("X");
+                assert_eq!(g.app.ap().renaming.as_ref().map(|r| r.1.as_str()), Some(want), "{mode} {name} {n} × {key}");
+                g.key("Esc"); assert!(g.app.ap().renaming.is_none());
+            }
+        }
+    }
+    // afterwards F6 moves again
+    g.cmd("cm_FullView"); g.select("plain"); g.key("F6"); assert_eq!(g.title(), "Move/rename");
 }
 
 #[test]

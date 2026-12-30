@@ -8,8 +8,9 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("cm_RenameOnly", "Rename (in place)", "Shift+F6", "files"), ("cm_MkDir", "Create folder", "F7", "files"), ("cm_Delete", "Delete", "F8", "files"),
     ("cm_DeleteDel", "Delete (Del)", "Del", ""), ("cm_DeletePermanent", "Delete permanently", "Shift+Del", "files"),
     ("cm_DeletePermanentF8", "Delete permanently (Shift+F8)", "Shift+F8", ""), ("cm_CreateLink", "Create link…", "Ctrl+Shift+F5", "files"),
-    ("cm_ChangeAttributes", "Change attributes…", "Ctrl+Shift+A", "files"), ("cm_Properties", "Properties…", "Alt+Return", "files"),
-    ("cm_OpenWith", "Open with…", "", "files"), ("cm_PackFiles", "Pack…", "Alt+F5", "files"), ("cm_UnpackFiles", "Unpack…", "Alt+F9", "files"),
+    ("cm_ChangeAttributes", "Change attributes…", "Ctrl+Shift+A", "files"), ("cm_Properties", "Properties…", "Ctrl+Return", "files"),
+    ("cm_PropertiesAlt", "Properties (Alt+Enter)", "Alt+Return", ""),
+    ("cm_OpenWith", "Open with…", "", "files"), ("cm_RunAsAdmin", "Run as administrator", "Ctrl+Alt+Return", "files"), ("cm_PackFiles", "Pack…", "Alt+F5", "files"), ("cm_UnpackFiles", "Unpack…", "Alt+F9", "files"),
     ("cm_TestArchive", "Test archive", "Alt+Shift+F9", "files"), ("cm_CompareFilesByContent", "Compare files (by content)…", "Ctrl+Shift+K", "files"),
     ("cm_MultiRenameFiles", "Multi-rename…", "Ctrl+M", "files"), ("cm_CRCCreate", "Create checksums (MD5/SHA)…", "", "files"),
     ("cm_CRCVerify", "Verify checksums…", "", "files"), ("cm_SplitFile", "Split file…", "", "files"), ("cm_CombineFiles", "Combine files…", "", "files"),
@@ -29,7 +30,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("cm_QuickFilter", "Quick search with filter", "Ctrl+S", "commands"), ("cm_QuickSearch", "Quick search", "", "commands"),
     ("cm_LeftOpenDrives", "Drive list left", "Alt+F1", "commands"), ("cm_RightOpenDrives", "Drive list right", "Alt+F2", "commands"),
     ("cm_CmdLineHistory", "Command line history", "Alt+F8", "commands"), ("cm_AddPathToCmdline", "Path to command line", "Ctrl+P", "commands"),
-    ("cm_AddFilenameToCmdline", "File name to command line", "Ctrl+Return", "commands"), ("cm_AddPathAndNameToCmdline", "Path+name to command line", "Ctrl+Shift+Return", "commands"),
+    ("cm_AddFilenameToCmdline", "File name to command line", "Ctrl+J", "commands"), ("cm_AddPathAndNameToCmdline", "Path+name to command line", "Ctrl+Shift+Return", "commands"),
     ("cm_NetworkBrowse", "Browse network (Windows shares)", "", "net"),
     ("cm_ConnectNetwork", "Network connection (SFTP/FTP/SMB/WebDAV)…", "Ctrl+F", "net"), ("cm_DisconnectNetwork", "Disconnect network connection…", "Ctrl+Shift+F", "net"),
     ("cm_BriefView", "Brief", "Ctrl+F1", "view"), ("cm_FullView", "Full", "Ctrl+F2", "view"), ("cm_ThumbnailsView", "Thumbnails", "Ctrl+Shift+F1", "view"),
@@ -50,7 +51,7 @@ pub const COMMANDS: &[(&str, &str, &str, &str)] = &[
 
 pub const MENUS: &[(&str, &str)] = &[("files", "&Files"), ("mark", "&Mark"), ("commands", "&Commands"), ("net", "&Net"), ("view", "&View"), ("config", "C&onfiguration"), ("help", "&Help")];
 
-pub const SEPARATORS_AFTER: &[&str] = &["cm_Edit", "cm_RenameOnly", "cm_DeletePermanent", "cm_OpenWith", "cm_TestArchive", "cm_MultiRenameFiles", "cm_CombineFiles",
+pub const SEPARATORS_AFTER: &[&str] = &["cm_Edit", "cm_RenameOnly", "cm_DeletePermanent", "cm_RunAsAdmin", "cm_TestArchive", "cm_MultiRenameFiles", "cm_CombineFiles",
     "cm_CalcSpace", "cm_UnselectGroup", "cm_SelectCurrentExtension", "cm_RestoreSelection", "cm_SelectAllBoth", "cm_UnselectAllFolders", "cm_ExchangeSelBoth",
     "cm_CopyFullNamesToClip", "cm_DirHotlist", "cm_TransferRight", "cm_OpenTerminal", "cm_PasteFromClipboard", "cm_RightOpenDrives", "cm_QuickView", "cm_ReverseOrder",
     "cm_UserFilter", "cm_ConfigShowHidden", "cm_TreeView"];

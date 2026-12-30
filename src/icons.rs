@@ -75,7 +75,7 @@ pub fn tool_name(cmd: &str) -> Option<&'static str> {
         "cm_MkDir" => "mkdir", "cm_Delete" | "cm_DeletePermanent" => "delete", "cm_View" => "view", "cm_Edit" | "cm_EditNewFile" => "edit",
         "cm_ConnectNetwork" | "cm_NetworkBrowse" => "network", "cm_DisconnectNetwork" => "disconnect", "cm_DirHotlist" => "hotlist", "cm_SwapPanels" => "swap",
         "cm_TargetEqualSource" => "target_eq_source", "cm_OpenNewTab" => "new_tab", "cm_CopyNamesToClip" | "cm_CopyFullNamesToClip" => "clipboard_names",
-        "cm_CalcSpace" => "calcspace", "cm_Properties" | "cm_ChangeAttributes" => "properties", "cm_PasteFromClipboard" => "paste",
+        "cm_CalcSpace" => "calcspace", "cm_Properties" | "cm_PropertiesAlt" | "cm_ChangeAttributes" => "properties", "cm_PasteFromClipboard" => "paste",
         "cm_CutToClipboard" => "cut", "cm_Exit" => "exit", "cm_SplitFile" => "split", "cm_Keyboard" | "cm_About" | "cm_CheckUpdates" => "help",
         _ => return None,
     })

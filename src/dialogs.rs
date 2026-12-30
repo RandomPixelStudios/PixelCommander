@@ -184,9 +184,25 @@ fn path_parts(text: &str) -> Vec<(usize, usize)> {
     v
 }
 /// Call before drawing the field `id`.
-pub fn path_keys(ui: &mut Ui, id: Id, text: &str) {
+pub fn path_keys(ui: &mut Ui, id: Id, text: &str) { part_keys(ui, id, text, path_parts) }
+/// The same for a name without a folder: name, extension, everything.
+pub fn name_keys(ui: &mut Ui, id: Id, text: &str, is_dir: bool) { part_keys(ui, id, text, |t| name_parts(t, is_dir)) }
+/// Select the first part of a name; F5 / F6 go on from there.
+pub fn select_name(ui: &mut Ui, id: Id, text: &str, is_dir: bool) {
+    *ui.state::<PathSel>(Id::new("path-sel")) = PathSel { id: Some(id), text: text.to_string(), step: 0 };
+    if let Some((a, b)) = name_parts(text, is_dir).first() { ui.text_edit_select(id, *a, *b); }
+}
+fn name_parts(text: &str, is_dir: bool) -> Vec<(usize, usize)> {
+    let n = text.chars().count();
+    let stem = if is_dir { n } else { util::split_ext(text, false).0.chars().count() };
+    let mut v = Vec::new();
+    // the extension without its dot
+    for p in [(0, stem), (stem + 1, n), (0, n)] { if p.0 < p.1 && !v.contains(&p) { v.push(p); } }
+    v
+}
+fn part_keys(ui: &mut Ui, id: Id, text: &str, parts: impl Fn(&str) -> Vec<(usize, usize)>) {
     if !ui.has_focus(id) || !(ui.key(Key::F(5), Mods::NONE) || ui.key(Key::F(6), Mods::NONE)) { return; }
-    let parts = path_parts(text);
+    let parts = parts(text);
     if parts.is_empty() { return; }
     let st = ui.state::<PathSel>(Id::new("path-sel"));
     st.step = if st.id == Some(id) && st.text == text { (st.step + 1) % parts.len() } else { 0 };
@@ -934,7 +950,7 @@ impl PixelApp {
                 let r = row(ui, &tr("Port:"), 120.0); ui.text_edit_ex(Id::new("net-port"), Rect::new(r.x, r.y, 90.0, r.h), port, if *proto == 0 { "22" } else { "21" }, false);
                 let r = row(ui, &tr("User:"), 120.0); ui.text_edit_ex(Id::new("net-user"), r, user, if *proto == 0 { "" } else { "anonymous" }, false);
                 let r = row(ui, &tr("Password:"), 120.0); let pw = ui.password_edit(Id::new("net-pw"), r, password);
-                let r = row(ui, &tr("Folder:"), 120.0); ui.text_edit(Id::new("net-path"), r, path);
+                let r = row(ui, &tr("Folder:"), 120.0); path_field(ui, Id::new("net-path"), r, path);
                 ui.rect = hist_r;
                 let r = ui.take_top(ui.row_height()); ui.label(r, &tr("Recent connections:"));
                 let (lb, rest) = ui.rect.cut_top(120.0); ui.rect = rest;

@@ -156,11 +156,13 @@ impl PixelApp {
         let local = self.ap().fs.is_local();
         let mut act: Option<&str> = None;
         let (mut open, mut inside) = (false, false);
+        let keys = |c: &str| crate::commands::shortcut(c).replace("Return", "Enter");
         ui.popup_menu(Id::new("ctx-menu"), |m| {
             if let Some(e) = e.as_ref().filter(|e| !e.is_up()) {
                 if m.item(&tr("Open"), "Enter") { open = true; }
                 if local && !e.is_dir && archive::is_archive_name(&e.name) && m.item(&tr("Show contents"), "Ctrl+PgDown") { inside = true; }
                 if local && !e.is_dir && m.item(&tr("Open with…"), "") { act = Some("cm_OpenWith"); }
+                if local && !e.is_dir && crate::shell::can_run_as_admin(&e.path) && m.item(&tr("Run as administrator"), &keys("cm_RunAsAdmin")) { act = Some("cm_RunAsAdmin"); }
                 m.separator();
                 if m.item(&tr("View (Lister, read-only)"), "F3") { act = Some("cm_View"); }
                 if !e.is_dir && m.item(&tr("Edit (editor)"), "F4") { act = Some("cm_Edit"); }
@@ -185,7 +187,7 @@ impl PixelApp {
             if m.item(&tr("Edit new file"), "Shift+F4") { act = Some("cm_EditNewFile"); }
             if m.item(&tr("Open terminal here"), "Ctrl+Shift+T") { act = Some("cm_OpenTerminal"); }
             m.separator();
-            if m.item(&tr("Properties…"), "Alt+Enter") { act = Some("cm_Properties"); }
+            if m.item(&tr("Properties…"), &keys("cm_Properties")) { act = Some("cm_Properties"); }
         });
         if open { self.open_current(ui); }
         if inside { self.look_into_current(ui); }
@@ -262,7 +264,7 @@ impl PixelApp {
                 let sel = self.ap().selected(false);
                 if !sel.is_empty() { self.dialogs.push(Dialog::attributes(sel)); }
             }
-            "cm_Properties" => {
+            "cm_Properties" | "cm_PropertiesAlt" => {
                 let sel = self.ap().selected(false);
                 let sel = if sel.is_empty() { vfs::local_entry(&self.ap().location_text(), None).into_iter().collect() } else { sel };
                 if sel.is_empty() { return; }
@@ -271,6 +273,13 @@ impl PixelApp {
                 let (tx, w) = (self.no_properties.0.clone(), self.waker.clone());
                 let paths: Vec<String> = sel.iter().map(|e| e.path.clone()).collect();
                 crate::shell::properties(&paths, move || { let _ = tx.send(sel); w.wake(); });
+            }
+            "cm_RunAsAdmin" => {
+                let Some(e) = self.ap().current().cloned().filter(|e| !e.is_up() && !e.is_dir) else { return };
+                if !self.need_local(a, "Run as administrator") { return; }
+                if !crate::shell::can_run_as_admin(&e.path) { self.message(&tr("Run as administrator"), &trf!("This is not a program:\n%s", e.name)); return; }
+                let (tx, w) = (self.errors.0.clone(), self.waker.clone());
+                crate::shell::run_as_admin(&e.path, move |m| { let _ = tx.send(m); w.wake(); });
             }
             "cm_OpenWith" => {
                 let paths: Vec<String> = if self.ap().fs.is_local() { self.ap().selected_paths() } else { vec![] };

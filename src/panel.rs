@@ -390,10 +390,13 @@ impl Panel {
         extra + &crate::trf!("%s / %s in %d / %d file(s), %d / %d dir(s)", util::human_size(ms), util::human_size(s), mf, f, md, d)
     }
 
-    /// The tab with its lock mark. A locked tab keeps the name of its folder, whatever is shown in it.
+    /// Locked with folder changes allowed, and another folder than its own is shown.
+    fn is_away(&self) -> bool { self.locked && self.lock_nav && !self.lock_dir.is_empty() && self.lock_dir != self.location() }
+    /// The tab with its lock mark. A locked tab keeps the name of its folder, whatever is shown in it; "+*"
+    /// tells that it is another one (in front, because long names are cut off at the end).
     pub fn tab_title(&self) -> String {
         let t = self.tab_name();
-        if self.locked && (!self.title.is_empty() || !matches!(self.fs, Fs::Results(_))) { format!("{}{}", if self.lock_nav { "+ " } else { "* " }, t) } else { t }
+        if self.locked && (!self.title.is_empty() || !matches!(self.fs, Fs::Results(_))) { format!("{}{}", if self.is_away() { "+* " } else if self.lock_nav { "+ " } else { "* " }, t) } else { t }
     }
     pub fn tab_name(&self) -> String {
         if !self.title.is_empty() { return self.title.clone(); }
@@ -773,11 +776,13 @@ impl Panel {
     fn rename_editor(&mut self, ui: &mut Ui, er: Rect, name: String, text: &mut String, ev: &mut Vec<PanelEvent>) {
         let rid = self.id.with("rename");
         let first = !ui.has_focus(rid);
+        let is_dir = self.entries.iter().any(|e| e.name == name && e.is_dir);
         if first {
             ui.request_focus(rid);
-            let stem = if self.entries.iter().any(|e| e.name == name && e.is_dir) { text.chars().count() } else { util::split_ext(text, false).0.chars().count() };
-            ui.text_edit_select(rid, 0, stem);
+            crate::dialogs::select_name(ui, rid, text, is_dir);
         }
+        // not "copy" and "move" while a name is typed
+        crate::dialogs::name_keys(ui, rid, text, is_dir);
         let resp = ui.text_edit(rid, er, text);
         if resp.submitted {
             if let Some(e) = self.entries.iter().find(|e| e.name == name).cloned() && *text != name && !text.is_empty() { ev.push(PanelEvent::Rename(e, text.clone())); }
