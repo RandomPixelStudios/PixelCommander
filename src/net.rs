@@ -317,8 +317,14 @@ mod sys {
 #[cfg(unix)]
 mod gio {
     use super::{parse, Login, NetError, Place};
-    use std::{io::{Read, Write}, process::{Command, Stdio}};
+    use std::{io::{Read, Write}, process::{Command, Stdio}, sync::{mpsc, Arc, Mutex}, time::{Duration, Instant}};
 
+    /// Time for the search for computers: GVfs may wait very long for a network that does not answer.
+    const SEARCH: Duration = Duration::from_secs(8);
+    /// Time for one question to a computer.
+    const ANSWER: Duration = Duration::from_secs(30);
+
+    fn no_answer() -> NetError { NetError::Other(crate::i18n::tr("The network does not answer.")) }
     fn command(exe: &str, args: &[&str]) -> Command {
         let mut c = Command::new(exe);
         // the answers are read here: always in English
@@ -332,9 +338,27 @@ mod gio {
         // "gio: smb://nas/x: message"
         NetError::Other(text.trim().strip_prefix("gio: ").unwrap_or(text.trim()).to_string())
     }
-    fn run(exe: &str, args: &[&str]) -> Result<String, NetError> {
-        let o = command(exe, args).output().map_err(|_| NetError::Unsupported)?;
-        if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(failed(&String::from_utf8_lossy(&o.stderr))) }
+    /// Output of the program. It is stopped at `end`; what it has written until then counts.
+    fn run(exe: &str, args: &[&str], end: Instant) -> Result<String, NetError> {
+        fn read(mut from: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+            std::thread::spawn(move || { let mut v = Vec::new(); let _ = from.read_to_end(&mut v); String::from_utf8_lossy(&v).into_owned() })
+        }
+        let mut child = command(exe, args).spawn().map_err(|_| NetError::Unsupported)?;
+        let (out, err) = (read(child.stdout.take().unwrap()), read(child.stderr.take().unwrap()));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+                _ => { let _ = child.kill(); let _ = child.wait(); break None; }
+            }
+        };
+        let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        match status {
+            Some(s) if s.success() => Ok(out),
+            Some(_) => Err(failed(&err)),
+            None if out.is_empty() => Err(no_answer()),
+            None => Ok(out),
+        }
     }
 
     /// (name, place) of the lines of `gio list -a standard::target-uri`: "name ⇥ size ⇥ (type) ⇥ standard::target-uri=smb://…"
@@ -344,13 +368,21 @@ mod gio {
             Some((l.split('\t').next()?.to_string(), parse(uri)?))
         }).collect()
     }
-    fn list(exe: &str, uri: &str) -> Result<Vec<(String, Place)>, NetError> { run(exe, &["list", "-a", "standard::target-uri", uri]).map(|t| targets(&t)) }
+    fn list(exe: &str, uri: &str, end: Instant) -> Result<Vec<(String, Place)>, NetError> { run(exe, &["list", "-a", "standard::target-uri", uri], end).map(|t| targets(&t)) }
 
     /// Mount a share. `gio` asks for user, domain and password on its output; the answers go to its input.
-    pub fn mount(exe: &str, uri: &str, login: Option<&Login>) -> Result<(), NetError> {
+    pub fn mount(exe: &str, uri: &str, login: Option<&Login>, limit: Duration) -> Result<(), NetError> {
         let mut child = command(exe, &["mount", uri]).stdin(Stdio::piped()).spawn().map_err(|_| NetError::Unsupported)?;
         let (mut to, mut from, mut err) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let errors = std::thread::spawn(move || { let mut s = Vec::new(); let _ = err.read_to_end(&mut s); String::from_utf8_lossy(&s).into_owned() });
+        // stopped if it takes too long; its output ends then
+        let child = Arc::new(Mutex::new(child));
+        let (finished, wait) = mpsc::channel::<()>();
+        let guard = { let child = child.clone(); std::thread::spawn(move || {
+            let late = wait.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
+            if late { let _ = child.lock().unwrap().kill(); }
+            late
+        }) };
         let (mut line, mut b, mut sent) = (Vec::new(), [0u8], false);
         while from.read(&mut b).is_ok_and(|n| n == 1) {
             if b[0] == b'\n' { line.clear(); continue; }
@@ -359,25 +391,38 @@ mod gio {
             let ask = String::from_utf8_lossy(&line).to_lowercase();
             line.clear();
             // nothing to answer with, or it asks again because the password was wrong
-            let Some(l) = login.filter(|_| !sent) else { let _ = child.kill(); let _ = child.wait(); return Err(NetError::Login) };
+            let Some(l) = login.filter(|_| !sent) else { let mut c = child.lock().unwrap(); let _ = c.kill(); let _ = c.wait(); return Err(NetError::Login) };
             let (domain, user) = l.user.split_once('\\').unwrap_or(("", &l.user));
             let answer = if ask.starts_with("user") { user } else if ask.starts_with("password") { sent = true; &l.password } else { domain };
             if writeln!(to, "{answer}").and_then(|_| to.flush()).is_err() { break; }
         }
         drop(to);
-        let ok = child.wait().is_ok_and(|s| s.success());
+        drop(finished);
+        let late = guard.join().unwrap_or(false);
+        let ok = child.lock().unwrap().wait().is_ok_and(|s| s.success());
         let text = errors.join().unwrap_or_default();
-        if ok || text.contains("already mounted") { Ok(()) } else { Err(failed(&text)) }
+        if ok || text.contains("already mounted") { Ok(()) } else if late { Err(no_answer()) } else { Err(failed(&text)) }
     }
 
-    pub fn computers(exe: &str) -> Result<Vec<String>, NetError> {
-        let mut out = Vec::new();
-        let mut groups = Vec::new();
-        let net = list(exe, "network:///");
-        for (_, p) in net.as_deref().unwrap_or_default() { if !p.server.is_empty() { out.push(p.server.clone()); } }
-        // computers of old networks are below their workgroup
-        for (_, p) in list(exe, "smb:///").unwrap_or_default() { if !p.server.is_empty() { groups.push(p.server); } }
-        for g in groups { for (_, p) in list(exe, &format!("smb://{}/", crate::remote::percent_encode(&g, false))).unwrap_or_default() { if p.share.is_empty() && !p.server.is_empty() { out.push(p.server); } } }
+    pub fn computers(exe: &str) -> Result<Vec<String>, NetError> { computers_within(exe, SEARCH) }
+    fn computers_within(exe: &str, limit: Duration) -> Result<Vec<String>, NetError> {
+        let end = Instant::now() + limit;
+        // both searches at the same time: one that hangs does not take the time of the other
+        let (net, old) = std::thread::scope(|s| {
+            let old = s.spawn(|| {
+                // computers of old networks are below their workgroup
+                let mut found = Vec::new();
+                for (_, g) in list(exe, "smb:///", end).unwrap_or_default() {
+                    if g.server.is_empty() || Instant::now() >= end { continue; }
+                    let uri = format!("smb://{}/", crate::remote::percent_encode(&g.server, false));
+                    found.extend(list(exe, &uri, end).unwrap_or_default().into_iter().map(|x| x.1).filter(|p| p.share.is_empty() && !p.server.is_empty()).map(|p| p.server));
+                }
+                found
+            });
+            (list(exe, "network:///", end), old.join().unwrap_or_default())
+        });
+        let mut out: Vec<String> = net.as_deref().unwrap_or_default().iter().filter(|x| !x.1.server.is_empty()).map(|x| x.1.server.clone()).collect();
+        out.extend(old);
         if out.is_empty() { net?; }
         out.sort_by_key(|n| n.to_lowercase());
         out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
@@ -386,15 +431,20 @@ mod gio {
 
     pub fn shares(exe: &str, server: &str, login: Option<&Login>) -> Result<Vec<String>, NetError> {
         let uri = format!("smb://{}/", crate::remote::percent_encode(server, false));
-        let l = match list(exe, &uri) { Ok(l) if login.is_none() => l, _ => { mount(exe, &uri, login)?; list(exe, &uri)? } };
+        let ask = || list(exe, &uri, Instant::now() + ANSWER);
+        let l = match ask() {
+            Ok(l) if login.is_none() => l,
+            Err(e) if e == no_answer() => return Err(e),
+            _ => { mount(exe, &uri, login, ANSWER)?; ask()? }
+        };
         Ok(l.into_iter().map(|(n, p)| if p.share.is_empty() { n } else { p.share }).filter(|n| !n.ends_with('$')).collect())
     }
 
     pub fn open_share(exe: &str, p: &Place, login: Option<&Login>) -> Result<String, NetError> {
         let uri = Place { rest: vec![], ..p.clone() }.location();
-        let folder = || run(exe, &["info", "-a", "standard::name", &uri]).ok().and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("local path: ").map(String::from)));
+        let folder = || run(exe, &["info", "-a", "standard::name", &uri], Instant::now() + ANSWER).ok().and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("local path: ").map(String::from)));
         if let Some(d) = folder() { return Ok(d); }
-        mount(exe, &uri, login)?;
+        mount(exe, &uri, login, ANSWER)?;
         folder().ok_or(NetError::Unsupported)
     }
 
@@ -432,9 +482,27 @@ esac
             assert_eq!(open_share(gio, &p, None), Err(NetError::Login));
             assert_eq!(open_share(gio, &p, Some(&login("FIRMA\\anna", "falsch"))), Err(NetError::Login));
             assert_eq!(open_share(gio, &p, Some(&login("FIRMA\\anna", "geheim"))).unwrap(), "/run/gvfs/smb-share:server=nas,share=daten");
-            assert_eq!(mount(gio, "smb://away/x", None), Err(NetError::Other("smb://away/x: No route to host".into())));
-            assert_eq!(mount(gio, "smb://other/x", None), Err(NetError::Unsupported));
+            assert_eq!(mount(gio, "smb://away/x", None, ANSWER), Err(NetError::Other("smb://away/x: No route to host".into())));
+            assert_eq!(mount(gio, "smb://other/x", None, ANSWER), Err(NetError::Unsupported));
             assert_eq!(computers("/no/such/gio"), Err(NetError::Unsupported));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        /// GVfs that never answers for old networks and for the computer "dead".
+        #[test]
+        fn a_network_that_hangs_does_not_block() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("pc-test-{}-gio-hangs", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = |name: &str, text: &str| { let f = dir.join(name); std::fs::write(&f, text).unwrap(); std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap(); f.to_str().unwrap().to_string() };
+            let half = exe("half", "#!/bin/bash\n[ \"${@: -1}\" = network:/// ] || exec sleep 60\nprintf 'NAS\\t0\\t(shortcut)\\tstandard::target-uri=smb://nas/\\n'\n");
+            let dead = exe("dead", "#!/bin/bash\nexec sleep 60\n");
+            let limit = Duration::from_millis(700);
+            let t = Instant::now();
+            assert_eq!(computers_within(&half, limit).unwrap(), ["nas"]);
+            assert_eq!(computers_within(&dead, limit), Err(no_answer()));
+            assert_eq!(mount(&dead, "smb://dead/x", None, limit), Err(no_answer()));
+            assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

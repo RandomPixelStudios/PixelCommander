@@ -876,7 +876,7 @@ impl Panel {
             }
             let (c, font) = self.entry_colors(ui, &e, sel && focused);
             if thumbs {
-                let img = if icons::is_image(&e.name) && !e.is_dir && self.fs.is_local() { icons::thumb(&e.path, e.mtime, ui).flatten() } else { None }.or_else(|| self.icon_for(&e, 64));
+                let img = if (icons::is_image(&e.name) || crate::model::is_model(&e.name)) && !e.is_dir && self.fs.is_local() { icons::thumb(&e.path, e.mtime, ui).flatten() } else { None }.or_else(|| self.icon_for(&e, 64));
                 if let Some(img) = img {
                     let (w, h) = img.fit(isz as f32, isz as f32, 1.0);
                     ui.image(Rect::new(cell.x + (cell.w - w) / 2.0, cell.y + 4.0 + (isz as f32 - h) / 2.0, w, h), &img);

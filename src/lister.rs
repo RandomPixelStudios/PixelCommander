@@ -1,5 +1,5 @@
-//! Lister (F3): shows files of any size as text, hex or picture. Large files are read in the background, text in parts.
-use crate::{config, i18n::tr, icons, imageview::ImageWin, trf, util, windows::{close_key, WinAction}};
+//! Lister (F3): shows files of any size as text, hex, picture or 3D model. Large files are read in the background, text in parts.
+use crate::{config, i18n::tr, icons, imageview::ImageWin, model::{self, ModelView}, trf, util, windows::{close_key, WinAction}};
 use pixelui::*;
 use std::{fs::File, io::{Read, Seek, SeekFrom}, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, time::{Duration, Instant}};
 
@@ -213,7 +213,7 @@ impl Hex {
 // ---------------------------------------------------------------- window
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Mode { Text, Hex, Image }
+enum Mode { Text, Hex, Image, Model }
 /// What to do when a part was read.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Then { Top, Keep(usize), End, At(f32), Find(bool) }
@@ -222,7 +222,7 @@ type Matches = (String, bool, bool, u64, Vec<(usize, usize)>);
 
 pub struct Lister {
     pub id: u64, pub path: String, files: Vec<String>, mode: Mode,
-    buf: TextBuffer, hex: Hex, img: Option<Box<ImageWin>>,
+    buf: TextBuffer, hex: Hex, img: Option<Box<ImageWin>>, model: Option<Box<ModelView>>,
     size: u64, stamp: Option<std::time::SystemTime>, looked: Instant,
     /// Chosen by the user; None: found out from the text.
     enc: Option<&'static str>, text_info: (&'static str, bool, bool), part: u64,
@@ -233,8 +233,10 @@ pub struct Lister {
 }
 
 impl Lister {
+    #[cfg(test)]
+    pub fn model(&self) -> Option<&ModelView> { self.model.as_deref() }
     pub fn new(id: u64, path: &str, files: Vec<String>) -> Self {
-        let mut l = Lister { id, path: String::new(), files, mode: Mode::Text, buf: TextBuffer::new(""), hex: Hex::new(""), img: None, size: 0, stamp: None, looked: Instant::now(),
+        let mut l = Lister { id, path: String::new(), files, mode: Mode::Text, buf: TextBuffer::new(""), hex: Hex::new(""), img: None, model: None, size: 0, stamp: None, looked: Instant::now(),
             enc: None, text_info: ("utf-8", false, false), part: 0, loading: None, version: 0, find: Find { text: String::new(), open: false, case: false, word: false, bytes: false }, matches: None, hunt: None, goto: None, follow: false, msg: String::new() };
         l.open(path, None);
         l
@@ -243,11 +245,14 @@ impl Lister {
     fn open(&mut self, path: &str, mode: Option<Mode>) {
         if self.path != path { self.enc = None; self.follow = false; self.part = 0; }
         self.path = path.to_string();
-        self.stop_hunt(); self.msg.clear(); self.loading = None; self.img = None;
+        self.stop_hunt(); self.msg.clear(); self.loading = None; self.img = None; self.model = None;
         self.look();
-        self.mode = mode.unwrap_or(if icons::is_image(path) { Mode::Image } else if self.size == 0 || is_text(path) { Mode::Text } else { Mode::Hex });
+        self.mode = mode.unwrap_or(if icons::is_image(path) { Mode::Image }
+            // compilers write .obj files too
+            else if self.size > 0 && model::is_model(path) && (!path.to_lowercase().ends_with(".obj") || is_text(path)) { Mode::Model } else if self.size == 0 || is_text(path) { Mode::Text } else { Mode::Hex });
         match self.mode {
             Mode::Image => self.img = Some(Box::new(ImageWin::new(self.id, path, vec![]))),
+            Mode::Model => self.model = Some(Box::new(ModelView::new(self.body_id().with("model"), path))),
             Mode::Hex => self.hex = Hex::new(path),
             Mode::Text => { self.set_text(""); self.load(self.part, Then::Top); }
         }
@@ -398,7 +403,7 @@ impl Lister {
         match self.mode {
             Mode::Text => { let p = if end { parts(self.size) - 1 } else { self.part }; let row = self.buf.scroll_row; self.load(p, if end { Then::End } else { Then::Keep(row) }); }
             Mode::Hex => { let top = self.hex.top; self.hex = Hex::new(&self.path); self.hex.top = if end { self.hex.last_top() } else { top }; }
-            Mode::Image => { let p = self.path.clone(); self.open(&p, Some(Mode::Image)); }
+            m @ (Mode::Image | Mode::Model) => { let p = self.path.clone(); self.open(&p, Some(m)); }
         }
     }
     fn find_bar(&mut self, ui: &mut Ui) {
@@ -466,7 +471,7 @@ impl Lister {
         let rh = ui.row_height();
         let menu = ui.take_top(rh + 2.0);
         let (mode, enc, n) = (self.mode, self.enc, parts(self.size));
-        let (text, pic) = (mode == Mode::Text, mode == Mode::Image);
+        let (text, pic) = (mode == Mode::Text, matches!(mode, Mode::Image | Mode::Model));
         let (wrap, lines, follow) = (self.buf.wrap, self.buf.line_numbers, self.follow);
         ui.menu_bar(Id::new(("lister-menu", self.id)), menu, |bar| {
             let mut i = |m: &mut Menu, t: &str, k: &str, en: bool, on: Option<bool>, a: A| if m.item_ex(&tr(t), k, en, on) { act = Some(a); };
@@ -486,7 +491,7 @@ impl Lister {
                 i(m, "Go to…", "Ctrl+G", !pic, None, A::Goto);
             });
             bar.menu(&tr("Options"), |m| {
-                i(m, "Text", "1", true, Some(text), A::Mode(Mode::Text)); i(m, "Hex", "3", true, Some(mode == Mode::Hex), A::Mode(Mode::Hex)); i(m, "Image", "4", true, Some(pic), A::Mode(Mode::Image));
+                i(m, "Text", "1", true, Some(text), A::Mode(Mode::Text)); i(m, "Hex", "3", true, Some(mode == Mode::Hex), A::Mode(Mode::Hex)); i(m, "Image", "4", true, Some(mode == Mode::Image), A::Mode(Mode::Image)); i(m, "3D model", "5", true, Some(mode == Mode::Model), A::Mode(Mode::Model));
                 m.separator();
                 i(m, "Word wrap", "W", text, Some(wrap), A::Wrap); i(m, "Line numbers", "L", text, Some(lines), A::Lines);
                 m.separator();
@@ -514,6 +519,7 @@ impl Lister {
             }
             Mode::Hex => { info.push("Hex".into()); info.push(format!("{:.0}%", self.position())); if let Some((a, b)) = self.hex.range() { info.push(format!("0x{a:X} ({a})")); if b > a { info.push(trf!("%d byte(s) selected", b - a + 1)); } } }
             Mode::Image => if let Some(i) = &self.img { info.push(i.status()); },
+            Mode::Model => if let Some(m) = &self.model { let s = m.status(); if !s.is_empty() { info.push(s); info.push(tr("Drag: turn, Shift+drag: move, wheel: zoom, 0: reset")); } },
         }
         info.push(format!("[{}/{}]", self.files.iter().position(|f| *f == self.path).map_or(1, |i| i + 1), self.files.len().max(1)));
         if self.follow { info.push(tr("Following")); }
@@ -529,6 +535,7 @@ impl Lister {
         if !in_field && !pic { self.scroll_keys(ui); }
         match mode {
             Mode::Image => if let Some(i) = &mut self.img { if !in_field { i.view_keys(ui); } i.view(ui, body); },
+            Mode::Model => if let Some(m) = &mut self.model { if !in_field { m.keys(ui); } m.draw(ui, body); },
             Mode::Hex => self.hex.draw(ui, id, body, font_size()),
             Mode::Text => {
                 self.buf.mark = (self.find.open && !self.find.text.is_empty()).then(|| (self.find.text.clone(), self.find.case));
@@ -538,7 +545,7 @@ impl Lister {
         }
         // keys
         if !in_field {
-            for (k, a) in [('n', A::Next), ('p', A::Prev), ('1', A::Mode(Mode::Text)), ('2', A::Mode(Mode::Hex)), ('3', A::Mode(Mode::Hex)), ('4', A::Mode(Mode::Image)), ('w', A::Wrap)] { if ui.key(Key::Char(k), Mods::NONE) { act = Some(a); } }
+            for (k, a) in [('n', A::Next), ('p', A::Prev), ('1', A::Mode(Mode::Text)), ('2', A::Mode(Mode::Hex)), ('3', A::Mode(Mode::Hex)), ('4', A::Mode(Mode::Image)), ('5', A::Mode(Mode::Model)), ('w', A::Wrap)] { if ui.key(Key::Char(k), Mods::NONE) { act = Some(a); } }
             if !pic { for (k, a) in [('l', A::Lines), ('f', A::Follow), ('a', A::Enc(None))] { if ui.key(Key::Char(k), Mods::NONE) { act = Some(a); } } }
             if mode == Mode::Hex { for (k, m, a) in [(Key::Char('c'), CTRL, A::Copy), (Key::Char('c'), Mods { shift: true, ..CTRL }, A::CopyText), (Key::Char('a'), CTRL, A::All)] { if ui.key(k, m) { act = Some(a); } } }
         }

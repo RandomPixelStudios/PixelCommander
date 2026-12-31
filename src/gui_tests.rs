@@ -1136,3 +1136,22 @@ fn icons_are_chosen_from_a_list() {
     assert_eq!(crate::buttonbar::load()[2], ("x".into(), "tool:usb".into(), String::new()));
     for (n, i) in crate::buttonbar::own_icons() { assert!(crate::buttonbar::chosen_icon(&i, 40).is_some(), "{n}"); }
 }
+
+#[test]
+fn models_are_shown() {
+    use crate::windows::Win;
+    let cube = crate::model::tests::BOX;
+    let mut g = Gui::new("model", &[("l/box.obj", cube), ("l/broken.stl", "solid nothing")]);
+    fs::write(g.p("l/code.obj"), [0x4c, 1, 0, 0, 0, 0, 0, 0]).unwrap(); g.app.refresh_all();
+    fn ready(g: &Gui) -> bool { matches!(g.app.win.list.last(), Some(Win::Lister(l)) if l.model().is_some_and(|m| m.ready())) }
+    g.select("box.obj"); g.key("F3"); assert!(g.focus_window("Lister")); g.wait("model", ready);
+    assert!(g.texts().iter().any(|t| t.0.contains("10 × 20 × 30") && t.0.contains("12 triangles")));
+    for k in ["Left", "Up", "+", "-", "0"] { g.key(k); }
+    g.drag((500.0, 300.0), (600.0, 350.0)); g.wheel(2.0);
+    g.key("1"); assert!(!ready(&g)); g.key("5"); g.wait("model again", ready);
+    g.key("n"); g.wait("message", |g| g.texts().iter().any(|t| t.0.contains("This 3D model cannot be read."))); g.key("Esc");
+    // written by a compiler: no model
+    g.select("code.obj"); g.key("F3"); assert!(g.focus_window("Lister")); assert!(g.texts().iter().any(|t| t.0.contains("Hex"))); g.key("Esc");
+    // quick view: a file that is no model is shown as text
+    g.select("broken.stl"); g.key("Ctrl+Q"); g.wait("text", |g| g.texts().iter().any(|t| t.0.contains("solid nothing")));
+}

@@ -299,6 +299,7 @@ fn exif(d: &[u8]) -> Vec<(&'static str, String)> {
 }
 
 fn decode(path: &str, max: Option<u32>) -> Result<Pixels, String> {
+    if crate::model::is_model(path) { return crate::model::thumbnail(path, max.unwrap_or(1024)); }
     if path.to_lowercase().ends_with(".svg") {
         let data = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let mut opt = resvg::usvg::Options::default();

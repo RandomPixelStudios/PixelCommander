@@ -45,13 +45,13 @@
 |---|---|
 | **Archives** | Open like folders: zip, tar, 7z, rar, iso and more; packages such as deb with Ctrl+PgDn. Alt+F5 packs, Alt+F9 unpacks |
 | **Folder sync** | See what is newer, missing or different, filter it, compare the files with a double click, then sync it in one go |
-| **Quick view** | Ctrl+Q turns the other panel into a live preview |
+| **Quick view** | Ctrl+Q turns the other panel into a live preview, also of images and 3D models |
 | **Multi-rename** | Masks, counters, dates, find and replace, regex, with live preview and undo |
 | **Search** | By name, content, size and date, even inside archives |
 | **Compare** | Every difference side by side |
 | **Views** | Full, brief, thumbnails and folder tree, plus quick filter and tabs in both panels |
 | **Network** | SFTP and FTP built in, with SSH keys and ssh-agent; browse Windows shares (`cd \\server\share`, on Linux with GVfs) |
-| **Viewer and editor** | F3 to view text and hex of any size and images (animations, full screen, slide show, photo details), F4 to edit |
+| **Viewer and editor** | F3 to view text and hex of any size and images (animations, full screen, slide show, photo details) and to turn 3D models (STL, 3MF, OBJ, PLY), F4 to edit |
 | **Checksums** | Create and verify MD5, SHA-1, SHA-256, SHA-512 and CRC32 |
 
 <picture>

@@ -17,6 +17,7 @@ mod icons;
 mod imageview;
 mod lister;
 mod menu;
+mod model;
 mod net;
 mod panel;
 mod remote;

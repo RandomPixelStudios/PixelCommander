@@ -937,6 +937,21 @@ pub fn quick_view(ui: &mut Ui, r: Rect, e: Option<&Entry>, fs: &Fs) {
             Some(None) => {} // not readable as a picture: shown as text below
         }
     }
+    if crate::model::is_model(&e.name) {
+        use crate::model::ModelView;
+        type Shown = ((String, Option<i64>), ModelView);
+        thread_local! { static MODEL: std::cell::RefCell<Option<Shown>> = const { std::cell::RefCell::new(None) }; }
+        let shown = MODEL.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.as_ref().is_none_or(|x| x.0.0 != e.path || x.0.1 != e.mtime) { *m = Some(((e.path.clone(), e.mtime), ModelView::new(Id::new("quickview-model"), &e.path))); }
+            let v = &mut m.as_mut().unwrap().1;
+            if v.failed().is_none() { v.draw(ui, r); }
+            v.failed().is_none()
+        });
+        if shown { return; }
+        // not readable as a model (.obj is also used by compilers): shown as text below
+        ui.fill(r, t.base);
+    }
     QV.with(|q| {
         let mut q = q.borrow_mut();
         if q.as_ref().is_none_or(|x| x.0.0 != e.path || x.0.1 != e.mtime) {
